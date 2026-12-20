@@ -21,6 +21,7 @@
  *   mfl_wheel_press=play_pause
  *   mfl_wheel_hold=off
  *   mfl_wheel_inverted=0   (1: the scroll wheel the other way round, see cpl_button_dir_action)
+ *   media_hold=stock       (carplay: MEDIA held opens CarPlay from any CIC screen, or leaves it; cpl_hmi.cpp mh_hook)
  *   knob=knob
  *   knob_press=select
  *   back=back
@@ -107,6 +108,7 @@ enum CplButtonParseErr {
 struct CplButtonConfig {
     unsigned char action[CPL_BTN_COUNT];
     unsigned char mfl_wheel_inverted;  /* 1: the scroll wheel's pair action the other way round (cpl_button_dir_action) */
+    unsigned char media_hold;          /* 1: media_hold=carplay */
 };
 
 struct CplButtonParseStats {
@@ -155,6 +157,7 @@ static void cpl_buttons_defaults(struct CplButtonConfig* cfg) {
     cfg->action[CPL_BTN_MFL_WHEEL] = CPL_ACT_SKIP;
     cfg->action[CPL_BTN_MFL_WHEEL_PRESS] = CPL_ACT_PLAY_PAUSE;
     cfg->mfl_wheel_inverted = 0;
+    cfg->media_hold = 0;
 }
 
 static const char* cpl_button_name(int btn) {
@@ -392,6 +395,21 @@ static void cpl_buttons_parse(const char* buf, unsigned len, struct CplButtonCon
                 cpl_btn_copy_tok(vbuf, sizeof vbuf, buf + v0, v1 - v0);
                 on_err(err_ctx, line_no, CPL_BTN_ERR_SYNTAX, kbuf, vbuf);
             }
+            continue;
+        }
+        if (cpl_btn_eq_ci(buf + k0, k1 - k0, "media_hold")) {
+            int on = cpl_btn_eq_ci(buf + v0, v1 - v0, "carplay");
+            if (!on && !cpl_btn_eq_ci(buf + v0, v1 - v0, "stock")) {
+                if (stats) ++stats->errors;
+                if (on_err) {
+                    cpl_btn_copy_tok(kbuf, sizeof kbuf, buf + k0, k1 - k0);
+                    cpl_btn_copy_tok(vbuf, sizeof vbuf, buf + v0, v1 - v0);
+                    on_err(err_ctx, line_no, CPL_BTN_ERR_ACTION, kbuf, vbuf);
+                }
+                continue;
+            }
+            cfg->media_hold = (unsigned char)on;
+            if (stats) ++stats->applied;
             continue;
         }
         if (cpl_btn_eq_ci(buf + k0, k1 - k0, "mfl_wheel_inverted")) {
