@@ -3439,6 +3439,9 @@ static void buttons_load() {
             n = put_str(b, n, " "); n = put_str(b, n, cpl_button_name(i));
             n = put_str(b, n, "="); n = put_str(b, n, cpl_action_name(g_btn_cfg.action[i]));
         }
+        if (g_btn_cfg.option_hold != CPL_ACT_PAIR) {
+            n = put_str(b, n, " option_hold="); n = put_str(b, n, cpl_action_name(g_btn_cfg.option_hold));
+        }
         b[n] = 0; clog(b);
     }
     if (g_btn_cfg.action[CPL_BTN_MENU] != CPL_ACT_STOCK && !cpl_button_has_cic_home(&g_btn_cfg)) {
@@ -4248,6 +4251,7 @@ struct TuiKeySlot {
 };
 static TuiKeyState g_tk;
 static TuiKeySlot g_tui_slots[CPL_BTN_TUI_COUNT];
+static volatile int g_option_as = -1;   /* the OPTION press under way was a long one: option_hold's action (mh_hook) */
 static int g_tk_appmgr_ready() { return g_tk.appmgr_ok; }
 static void tui_keys_release(const char* why) {
     page_keys_release(why);
@@ -4568,6 +4572,7 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
     }
     if (sl.swallowed) return 1;                            /* ignore long-press repeats while held */
     int act = cpl_button_effective_tui(btn_cfg(), btn, g_tk.appmgr_ok);
+    if (btn == CPL_BTN_OPTION && g_option_as >= 0 && g_tk.appmgr_ok) act = g_option_as;
     /* Stock RADIO while CarPlay is shown: leave first, then the stock handler (radio screen and source) as before. */
     if (act == CPL_ACT_STOCK && btn == CPL_BTN_RADIO && !is_long && g_live_disp && !g_cam && g_live_user && g_cp_polling)
         radio_leave();
@@ -5251,12 +5256,16 @@ static void clamp_restore() {
  *  - a long press (HmiMain's long event, or the release after MH_LONG_MS without one): CarPlay comes back as with
  *    Connect if its picture is hidden, or is left to the CIC Main Menu if it is on screen (JOB_MEDIA_HOLD); the held
  *    press and the long event go on as releases, which nothing acts on.
- * Only MEDIA's events are touched, and only while the session runs and no camera / PDC view is up: every other event
+ * option_hold does the same for OPTION, only while CarPlay is on screen and has the focus: a long press goes on as a
+ * short press and release that tui_key_hook takes for option_hold's action (g_option_as).
+ * Only these keys' events are touched, and only while the session runs and no camera / PDC view is up: every other event
  * goes straight on to HmiMain's function. The copy goes in at Connect only if the entry is HmiMain's function (code
  * signature below); the session's end puts HmiMain's vtable back, a press still held then posted as a release. */
 typedef int (*PostEventFn)(void*, void*);
 static const unsigned long kPostEventSig[4] = {0x2f962f86UL, 0x2fe62fc6UL, 0x4f22ffcbUL, 0xdc17c717UL};
-enum { MH_KEY = 4, MH_LONG_MS = 700, MH_LOG_FIRST = 12 };
+enum { MH_MEDIA = 0, MH_OPTION = 1, MH_KEYS = 2 };
+static const int kMhKey[MH_KEYS] = {4, 3};
+enum { MH_LONG_MS = 700, MH_LOG_FIRST = 12 };
 enum { MH_VT_HEAD = 2, MH_VT_FNS = 62, MH_VT_POST = 9 };   /* offset to top + type info; the class has 16 functions */
 static unsigned long g_mh_vt[MH_VT_HEAD + MH_VT_FNS];
 static struct {
@@ -5265,54 +5274,68 @@ static struct {
     PostEventFn orig;         /* HmiMain's postEvent; kept after the restore (a call may still be in mh_hook) */
     unsigned long ev_vt;      /* CHmiControllerEvent's vtable pointer as an object holds it */
     unsigned long mtx[16]; int mtx_ok;   /* a pthread mutex, as g_gps_mtx */
-    unsigned char* held; void* held_pu; long held_ms;   /* the press held back */
-    int done;                 /* the long press acted: MEDIA's events go on as releases until its release */
+    struct {
+        unsigned char* held; void* held_pu; long held_ms;   /* the press held back */
+        int done;             /* the long press acted: the key's events go on as releases until its release */
+    } k[MH_KEYS];
     unsigned logged;
 } g_mh;
-static int mh_active() { return btn_cfg()->media_hold && g_cp_polling && !g_cam; }
-static void mh_log(const char* what, int pressed, int lng) {
+static int mh_active(int k) {
+    if (!g_cp_polling || g_cam) return 0;
+    if (k == MH_MEDIA) return btn_cfg()->media_hold;
+    return btn_cfg()->option_hold != CPL_ACT_PAIR && g_live_disp && g_live_user;
+}
+static void mh_log(int k, const char* what, int pressed, int lng) {
     if (!g_logs || g_mh.logged >= MH_LOG_FIRST) return;
     ++g_mh.logged;
-    char t[120]; unsigned n = put_str(t, 0, "media_hold: MEDIA "); n = put_str(t, n, pressed ? (lng ? "long" : "pressed") : "released");
+    char t[120]; unsigned n = put_str(t, 0, k == MH_MEDIA ? "media_hold: MEDIA " : "option_hold: OPTION "); n = put_str(t, n, pressed ? (lng ? "long" : "pressed") : "released");
     n = put_str(t, n, " -> "); n = put_str(t, n, what); t[n] = 0; clog(t);
 }
 static void mh_release(unsigned char* ev) { ev[0x1c] = 0; ev[0x24] = 0; }
 static int mh_hook(void* pu, void* e) {
     unsigned char* ev = (unsigned char*)e;
-    if (!ev || *(unsigned long*)ev != g_mh.ev_vt || *(int*)(ev + 0x18) != MH_KEY || !g_mh.mtx_ok) return g_mh.orig(pu, e);
+    if (!ev || *(unsigned long*)ev != g_mh.ev_vt || !g_mh.mtx_ok) return g_mh.orig(pu, e);
+    int k = 0;
+    while (k < MH_KEYS && *(int*)(ev + 0x18) != kMhKey[k]) ++k;
+    if (k == MH_KEYS) return g_mh.orig(pu, e);
     int pressed = ev[0x1c] != 0, lng = ev[0x24] != 0;
     pthread_mutex_lock(g_mh.mtx);
-    unsigned char* held = g_mh.held; void* held_pu = g_mh.held_pu;
+    unsigned char* held = g_mh.k[k].held; void* held_pu = g_mh.k[k].held_pu;
     long now = mono_ms();
     if (pressed && !lng) {
-        int take = mh_active();
-        g_mh.held = take ? ev : 0; g_mh.held_pu = pu; g_mh.held_ms = now; g_mh.done = 0;
+        int take = mh_active(k);
+        g_mh.k[k].held = take ? ev : 0; g_mh.k[k].held_pu = pu; g_mh.k[k].held_ms = now; g_mh.k[k].done = 0;
         pthread_mutex_unlock(g_mh.mtx);
+        if (k == MH_OPTION) g_option_as = -1;
         if (held) g_mh.orig(held_pu, held);                /* a press without its release: goes on as it was */
-        mh_log(take ? "held back" : "stock", 1, 0);
+        mh_log(k, take ? "held back" : "stock", 1, 0);
         return take ? 1 : g_mh.orig(pu, e);
     }
     if (!held) {
-        int conv = g_mh.done;
-        if (!pressed) g_mh.done = 0;
+        int conv = g_mh.k[k].done;
+        if (!pressed) g_mh.k[k].done = 0;
         pthread_mutex_unlock(g_mh.mtx);
         if (conv) mh_release(ev);
         return g_mh.orig(pu, e);
     }
-    g_mh.held = 0;
-    int is_long = lng || now - g_mh.held_ms >= MH_LONG_MS;
-    g_mh.done = is_long && pressed;
+    g_mh.k[k].held = 0;
+    int is_long = lng || now - g_mh.k[k].held_ms >= MH_LONG_MS;
+    g_mh.k[k].done = is_long && pressed;
     pthread_mutex_unlock(g_mh.mtx);
-    if (is_long) {
+    if (is_long && k == MH_OPTION) {
+        mh_release(ev);
+        g_option_as = btn_cfg()->option_hold;
+        mh_log(k, cpl_action_name(btn_cfg()->option_hold), pressed, lng);
+    } else if (is_long) {
         mh_release(held); mh_release(ev);
-        mh_log(hmi_post(JOB_MEDIA_HOLD) ? "CarPlay in or out" : "CarPlay in or out, not posted (HMI executor not usable)", pressed, lng);
-    } else mh_log("its own press now", pressed, lng);
+        mh_log(k, hmi_post(JOB_MEDIA_HOLD) ? "CarPlay in or out" : "CarPlay in or out, not posted (HMI executor not usable)", pressed, lng);
+    } else mh_log(k, "its own press now", pressed, lng);
     g_mh.orig(held_pu, held);
     return g_mh.orig(pu, e);
 }
 static void mh_install(void* self) {
     if (g_mh.pu) return;
-    if (!btn_cfg()->media_hold) { clog("media_hold: stock (buttons.txt)"); return; }
+    if (!btn_cfg()->media_hold && btn_cfg()->option_hold == CPL_ACT_PAIR) { clog("media_hold, option_hold: off (buttons.txt)"); return; }
     if (!g_mh.mtx_ok) g_mh.mtx_ok = pthread_mutex_init(g_mh.mtx, 0) == 0;
     unsigned long* ev_vt = self ? (unsigned long*)dlsym(self, "_ZTV19CHmiControllerEvent") : 0;
     unsigned long* vt = g_iba_marshal_ok && g_iba_pu ? *(unsigned long**)g_iba_pu : 0;
@@ -5327,20 +5350,23 @@ static void mh_install(void* self) {
     g_mh_vt[MH_VT_HEAD + MH_VT_POST] = (unsigned long)&mh_hook;
     g_mh.orig = (PostEventFn)cur;
     g_mh.ev_vt = (unsigned long)(ev_vt + 2);
-    g_mh.held = 0; g_mh.done = 0; g_mh.logged = 0;
+    for (int k = 0; k < MH_KEYS; ++k) { g_mh.k[k].held = 0; g_mh.k[k].done = 0; }
+    g_mh.logged = 0;
     g_mh.vt = vt; g_mh.pu = g_iba_pu;
     *(unsigned long* volatile*)g_mh.pu = g_mh_vt + MH_VT_HEAD;   /* one aligned store */
-    clog_val("media_hold: MEDIA held opens or leaves CarPlay, vtable copied from", (int)vt);
+    clog_val("media_hold, option_hold: held keys watched, vtable copied from", (int)vt);
 }
 static void mh_restore() {
     if (!g_mh.pu) return;
     if (*(unsigned long**)g_mh.pu == g_mh_vt + MH_VT_HEAD) *(unsigned long* volatile*)g_mh.pu = g_mh.vt;
     g_mh.pu = 0;
-    pthread_mutex_lock(g_mh.mtx);
-    unsigned char* held = g_mh.held; void* held_pu = g_mh.held_pu;
-    g_mh.held = 0; g_mh.done = 0;
-    pthread_mutex_unlock(g_mh.mtx);
-    if (held) { mh_release(held); g_mh.orig(held_pu, held); clog("media_hold: session end, the held press went on as a release"); }
+    for (int k = 0; k < MH_KEYS; ++k) {
+        pthread_mutex_lock(g_mh.mtx);
+        unsigned char* held = g_mh.k[k].held; void* held_pu = g_mh.k[k].held_pu;
+        g_mh.k[k].held = 0; g_mh.k[k].done = 0;
+        pthread_mutex_unlock(g_mh.mtx);
+        if (held) { mh_release(held); g_mh.orig(held_pu, held); clog("media_hold: session end, the held press went on as a release"); }
+    }
 }
 /* HMI thread (JOB_MEDIA_HOLD): which way is decided here, as the picture is now. */
 static void media_hold_job(void* app) {

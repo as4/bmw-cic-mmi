@@ -109,6 +109,7 @@ struct CplButtonConfig {
     unsigned char action[CPL_BTN_COUNT];
     unsigned char mfl_wheel_inverted;  /* 1: the scroll wheel's pair action the other way round (cpl_button_dir_action) */
     unsigned char media_hold;          /* 1: media_hold=carplay */
+    unsigned char option_hold;         /* OPTION held; CPL_ACT_PAIR: not set, OPTION acts on its press */
 };
 
 struct CplButtonParseStats {
@@ -158,6 +159,7 @@ static void cpl_buttons_defaults(struct CplButtonConfig* cfg) {
     cfg->action[CPL_BTN_MFL_WHEEL_PRESS] = CPL_ACT_PLAY_PAUSE;
     cfg->mfl_wheel_inverted = 0;
     cfg->media_hold = 0;
+    cfg->option_hold = CPL_ACT_PAIR;
 }
 
 static const char* cpl_button_name(int btn) {
@@ -320,7 +322,7 @@ static int cpl_button_has_cic_home(const struct CplButtonConfig* cfg) {
     for (i = 0; i < CPL_BTN_COUNT; ++i) {
         if (cfg->action[i] == CPL_ACT_CIC_HOME) return 1;
     }
-    return 0;
+    return cfg->option_hold == CPL_ACT_CIC_HOME;
 }
 
 /* Effective action for a TerminalUI hardkey, enforcing the CHmiApplicationManager safety rule:
@@ -424,6 +426,21 @@ static void cpl_buttons_parse(const char* buf, unsigned len, struct CplButtonCon
                 continue;
             }
             cfg->mfl_wheel_inverted = (unsigned char)on;
+            if (stats) ++stats->applied;
+            continue;
+        }
+        if (cpl_btn_eq_ci(buf + k0, k1 - k0, "option_hold")) {
+            act = cpl_btn_eq_ci(buf + v0, v1 - v0, "none") ? CPL_ACT_PAIR : cpl_button_parse_action(buf + v0, v1 - v0);
+            if (act != CPL_ACT_PAIR && !cpl_button_action_valid(CPL_BTN_OPTION, act)) {
+                if (stats) ++stats->errors;
+                if (on_err) {
+                    cpl_btn_copy_tok(kbuf, sizeof kbuf, buf + k0, k1 - k0);
+                    cpl_btn_copy_tok(vbuf, sizeof vbuf, buf + v0, v1 - v0);
+                    on_err(err_ctx, line_no, act < 0 ? CPL_BTN_ERR_ACTION : CPL_BTN_ERR_COMBO, kbuf, vbuf);
+                }
+                continue;
+            }
+            cfg->option_hold = (unsigned char)act;
             if (stats) ++stats->applied;
             continue;
         }
