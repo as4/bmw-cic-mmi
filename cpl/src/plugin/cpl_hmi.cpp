@@ -3043,6 +3043,8 @@ static int do_connect(void* app, int automatic) {
         /* As AAPlugin: also ask for the display here, in case the poll thread's request
            was dropped while the previous close was still running. */
         if (!g_live_disp && g_aux && g_cp_video && g_cp_video()) auto_request(1);   /* not before auxsrc's result */
+        /* Left less than a second ago: the poll thread has not seen it, so nothing hides the picture or shows it again. */
+        else if (g_live_disp && !g_cam) { clog("back before the picture was hidden -> open the page"); cam_event(app, EVENT_OPEN_CP); }
         return 0;
     }
     if (close_retry(app)) {
