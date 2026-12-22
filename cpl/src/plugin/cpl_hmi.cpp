@@ -626,8 +626,10 @@ static void cp_forward_key(const unsigned* v, unsigned valid) {
 static int cam_page_event(int shown, int is_vis);
 static int focus_beside();
 static void focus_back();
+static volatile int g_page_focus = 0;
 static void focus_event(int gained, int has_val) {
     if (g_logs && has_val) clog_val("focus event, gained", gained);
+    if (has_val) g_page_focus = gained;
     if (cam_page_event(gained, 0)) return;
     if (has_val && gained) focus_back();
     tilt_release("focus event");   /* the key-up may go to another page */
@@ -4609,6 +4611,45 @@ static void split_lookup(void* self) {
     }
     clog_val("split screen: HmiMain's state found", ok);
 }
+/* ---- HmiMain's status bar (the clock) above CarPlay ----
+ * CHmiStatusbarController shows one of its bars (+0x34: none, then four) by the type (+0x50) of the page in focus, but
+ * a full screen page is not one it asks, so the bar of a page opened over CarPlay stays when that page closes. Its own
+ * function sets the type; onPropertyChanged calls it. The controller comes from HmiMain's lookup of controllers by name,
+ * taken from an exported button handler. The same in all ten builds looked at (B1107-501-1121A .. B1203-490-1215A). */
+typedef const unsigned long* (*FindControllerFn)(const char*);
+typedef int (*SetBarFn)(const volatile unsigned long*, int);
+static const unsigned long kFindSig[4] = {0x2f962f86UL, 0x2fe62fc6UL, 0xc7394f22UL, 0x3c0cdc38UL};
+static const unsigned long kSetBarSig[4] = {0x2f962f86UL, 0x2fb62fa6UL, 0x2fd62fc6UL, 0xffcb2fe6UL};
+enum { FIND_CALL = 0x14, SET_BAR_WITHIN = 0x140, BARS = 0x34 / 4, BAR_SHOWN = 0x48 / 4, BAR_TYPE = 0x50 / 4, BAR_TYPES = 5 };
+static struct { const volatile unsigned long* ctrl; SetBarFn set; } g_bar;
+static int code_is(unsigned long a, const unsigned long* sig) {
+    if (!tui_code_ptr(a) || (a & 3)) return 0;
+    const unsigned long* c = (const unsigned long*)a;
+    return c[0] == sig[0] && c[1] == sig[1] && c[2] == sig[2] && c[3] == sig[3];
+}
+static void bar_lookup(void* self) {
+    if (g_bar.set || !self) return;
+    unsigned long f = (unsigned long)dlsym(self, "_ZN19CNaviMainController22onBtnHddUpdateProgressEP10CHmiButton");
+    unsigned long p = (unsigned long)dlsym(self, "_ZN23CHmiStatusbarController17onPropertyChangedE17ESystemProperties");
+    unsigned long vt = (unsigned long)dlsym(self, "_ZTV23CHmiStatusbarController");
+    unsigned long find = tui_code_ptr(f) ? split_call(f + FIND_CALL) : 0, set = 0;
+    for (unsigned long a = p + 4; tui_code_ptr(p) && !set && a < p + SET_BAR_WITHIN; a += 2)
+        if (code_is(split_call(a), kSetBarSig)) set = split_call(a);
+    if (vt && set && code_is(find, kFindSig)) {
+        const unsigned long* c = ((FindControllerFn)find)("CHmiStatusbarController");
+        if (c && c[0] == vt + 8 && c[BAR_TYPE] < BAR_TYPES && !c[BARS] && c[BAR_SHOWN] == c[BARS + c[BAR_TYPE]]) {
+            g_bar.ctrl = c;
+            g_bar.set = (SetBarFn)set;
+        }
+    }
+    clog_val("status bar: HmiMain's controller found", g_bar.set != 0);
+}
+static int bar_hide() {
+    if (!g_bar.set || !g_bar.ctrl[BAR_TYPE]) return 0;
+    clog_val("status bar: taken off CarPlay, type", (int)g_bar.ctrl[BAR_TYPE]);
+    g_bar.set(g_bar.ctrl, 0);
+    return 1;
+}
 static int split_beside() { return g_split && g_fs.on; }
 /* Page 410's peer, word 2: 3 in view, 2 while another page covers it; the focus in the split screen leaves it at 3. */
 static unsigned long page_state() { return g_fs.hidden ? ((const unsigned long*)g_fs.hidden)[2] : 0; }
@@ -4652,6 +4693,19 @@ static void split_tick() {
     if (!g_fs.on) {
         step = 0;
         g_bar_back = 0;
+        return;
+    }
+    if (g_bar.set) {
+        if (g_page_focus && g_live_user && bar_hide()) g_bar_back = 1;   /* else it is another page's bar */
+        if (g_bar_back) {
+            g_bar_back = 0;
+            fs_repaint();
+            step = 2;
+            at = now;
+        } else if (step == 2 && now - at >= 300) {   /* what the closing page still drew meanwhile */
+            step = 0;
+            clog_val("status bar: page 410 painted again", fs_repaint());
+        }
         return;
     }
     if (g_bar_back) {
@@ -5371,6 +5425,7 @@ static void keys_install() {
     void* self = dlopen(0, 2);
     tui_key_install(self);                                 /* needs no HmiMain profile; resolves appmgr first */
     split_lookup(self);
+    bar_lookup(self);
     ptt_install(self);                                     /* needs no HmiMain profile */
     tel_install(self);                                     /* needs no HmiMain profile */
     if (!iba_profile_select()) { clog("keys: HmiMain not supported, no skip-key hook"); return; }
