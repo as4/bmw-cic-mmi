@@ -4379,6 +4379,8 @@ struct FsState { int on; int looked; unsigned long* vt; long top2; unsigned long
                  unsigned long base[FS_SLOTS]; int calls[FS_SLOTS]; unsigned long bmp_vptr; void* hidden; int pic_logs;
                  unsigned long freeze; };
 static FsState g_fs;
+static volatile int g_bar_back = 0;   /* full screen to be entered again: split_tick */
+static volatile int g_split = 0;
 typedef void (*ParcelFromBool)(void*, bool);
 typedef void (*ParcelDtor)(void*);
 typedef void (*SetPropertyFn)(void*, unsigned, unsigned, const void*);
@@ -4562,7 +4564,10 @@ static int fs_repaint() {
 }
 /* Only with a session: without one page 410 is the plugin's own page and needs its frame (and MENU alone would leave). */
 static void fs_visible(int vis) {
-    if (vis == 1 && !g_fs.on && g_cp_polling && file_exists(CPL_POPUPS_ON)) fs_request(1);
+    if (vis == 1 && !g_fs.on && g_cp_polling && file_exists(CPL_POPUPS_ON)) {
+        fs_request(1);
+        g_bar_back = g_split;   /* entered only once, the first focus change to the pane brings the status bar */
+    }
     else if (vis == 0 && g_fs.on) fs_request(0);
 }
 /* ---- the CIC's split screen beside CarPlay ----
@@ -4575,10 +4580,10 @@ static void fs_visible(int vis) {
  * B1203-490-1135A and 1215A. */
 enum { SPLIT_GET = 0x18, SPLIT_SET = 0x32, SPLIT_GET2 = 0x38, SPLIT_SET_FIELD = 0x2c, DESKTOP_SPLIT = 0x1d8, SPLIT_ENABLED = 5 };
 static const volatile unsigned long* g_split_on = 0;
-static volatile int g_split = 0;
 static volatile unsigned long g_options_ms = 0;   /* OPTION was left to HmiMain while CarPlay is shown */
 static volatile int g_bar_away = 0;   /* the focus is beside CarPlay (split_tick) */
-static volatile int g_bar_back = 0;   /* it came back, or the split screen opened or closed: split_tick */
+static unsigned long g_page_was = 0;  /* page_state() when the focus went away */
+static int g_page_covered = 0;        /* a page was opened over CarPlay since then */
 /* "mov.l @(d,pc),r1; bsrf r1" with the bsrf at a. */
 static unsigned long split_call(unsigned long a) {
     const unsigned short* h = (const unsigned short*)a;
@@ -4605,21 +4610,29 @@ static void split_lookup(void* self) {
     clog_val("split screen: HmiMain's state found", ok);
 }
 static int split_beside() { return g_split && g_fs.on; }
+/* Page 410's peer, word 2: 3 in view, 2 while another page covers it; the focus in the split screen leaves it at 3. */
+static unsigned long page_state() { return g_fs.hidden ? ((const unsigned long*)g_fs.hidden)[2] : 0; }
+static void page_covered_check() { if (g_bar_away && page_state() != g_page_was) g_page_covered = 1; }
 /* The focus went where CarPlay stays in view: into the split screen, or to the Options opened over it. */
 static int focus_beside() {
     int opt = g_fs.on && g_options_ms && (unsigned long)(mono_ms() - g_options_ms) < 2000UL;
     int r = split_beside() || opt;
     g_options_ms = 0;
     g_bar_away = r;
+    g_page_was = page_state();
+    g_page_covered = opt || !g_page_was;
     return r;
 }
 static void focus_back() {
     if (!g_bar_away) return;
+    page_covered_check();
     g_bar_away = 0;
+    if (!g_page_covered) return;   /* only in the pane: no status bar to take away, and page 410's frame would flash */
     g_bar_back = 1;
     hmi_post(JOB_VOICE);   /* a tick now: split_tick */
 }
 static void split_tick() {
+    page_covered_check();
     int on = g_split_on && *g_split_on;
     if (on != g_split) {
         g_split = on;
