@@ -1135,6 +1135,7 @@ static unsigned char g_menu_saved = 255;
 static long g_menu_last = 0;
 static unsigned long g_menu_hmi_seen = 0;   /* cicplay_l1_hmi_shows() at our last show */
 static int g_hmi_alpha = 0;                 /* the menu layer's alpha over CarPlay: 255 with popups.on, else 0 */
+static int popups_on();
 static int menu_list_cid() { return g_hmi_alpha ? 256 : CPL_L1_CID_NONE; }
 static int text_ptr(unsigned long v) { return v >= 0x08000000UL && v < 0x09000000UL; }
 static LmgrShow lmgr_show_fn() {
@@ -1366,7 +1367,7 @@ static void cam_event(void* app, unsigned e) {
 static int menu_hide() {
     if (!g_menu_hidden) {
         g_menu_hidden = 1; g_menu_idx = -1;
-        g_hmi_alpha = file_exists(CPL_POPUPS_ON) ? 255 : 0;
+        g_hmi_alpha = popups_on() ? 255 : 0;
         if (g_hmi_alpha) clog("popups.on: HMI menu layer kept over CarPlay");
         if (g_iba_mgr) {
             int i = menu_find_layer();
@@ -1581,7 +1582,7 @@ static const char* rgb_begin() {
     if (rc != 0) return CPL_MSG_PIC_SETUP_FAILED;
     g_rgb_active = 1; g_rgb_pending = 0;   /* shown at the first DSP picture */
     /* libcicplay's own show puts up {29}, without the HMI: with popups.on our job shows the picture, with {0x100} */
-    if (g_cp_l1_arm && file_exists(CPL_POPUPS_ON)) clog("L1: popups.on: our next job shows the first picture (libcicplay's own show not armed)");
+    if (g_cp_l1_arm && popups_on()) clog("L1: popups.on: our next job shows the first picture (libcicplay's own show not armed)");
     else if (g_cp_l1_arm) clog_val("L1: libcicplay shows the first picture itself (0 armed, -1 our next job does)", g_cp_l1_arm(&l1_auto));
     return 0;
 }
@@ -4497,7 +4498,10 @@ static void fs_lookup() {
     g_fs_parcel = (ParcelFromBool)dlsym(self, "_ZN3bmw6ParcelC1Eb");
     g_fs_parcel_dtor = (ParcelDtor)dlsym(self, "_ZN3bmw6ParcelD1Ev");
     g_fs_set = (SetPropertyFn)dlsym(self, "_ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE");
-    if (!g_fs_parcel || !g_fs_parcel_dtor || !g_fs_set) clog("popups.on: Parcel(bool), ~Parcel or setProperty not found");
+    if (!g_fs_parcel || !g_fs_parcel_dtor || !g_fs_set) {
+        clog("popups.on: Parcel(bool), ~Parcel or setProperty not found: no popups over CarPlay");
+        return;
+    }
     unsigned long* tui = (unsigned long*)dlsym(self, "_ZTV24CPeerL6ToolTUIBackground");
     unsigned long* base = (unsigned long*)dlsym(self, "_ZTV21CPeerL6ToolBackground");
     unsigned long* bmp = (unsigned long*)dlsym(self, "_ZTV10CGfxBitmap");
@@ -4516,7 +4520,7 @@ static void fs_lookup() {
     ok = ok && got && got == fs_got(base[kFsSlot[0][FS_PAINT]]);
     for (int i = 0; ok && i < FS_SLOTS; ++i)   /* the hooks call the primary part's methods in place of these thunks */
         ok = fs_thunk_target(tui[kFsSlot[1][i]], top2, got) == tui[kFsSlot[0][i]];
-    if (!ok) { clog("popups.on: the TUI background's vtable is not as expected: side panels stay"); return; }
+    if (!ok) { clog("popups.on: the TUI background's vtable is not as expected: no popups over CarPlay"); return; }
     g_fs.top2 = top2;
     if (tui[FS_FREEZE] == base[FS_FREEZE] && tui_code_ptr(tui[FS_FREEZE])) g_fs.freeze = tui[FS_FREEZE];
     for (int part = 0; part < 2; ++part)
@@ -4530,6 +4534,12 @@ static void fs_lookup() {
     char t[112]; unsigned n = put_str(t, 0, "popups.on: TUI background hooked, vtable="); n = put_hex(t, n, (unsigned long)tui);
     n = put_str(t, n, " paint="); n = put_hex(t, n, g_fs.orig[0][FS_PAINT]); n = put_str(t, n, " paint via +0x24=");
     n = put_hex(t, n, g_fs.orig[1][FS_PAINT]); t[n] = 0; clog(t);
+}
+/* The switch counts only with the hooks: full screen without them draws the stock TUI's side panels over CarPlay. */
+static int popups_on() {
+    if (!file_exists(CPL_POPUPS_ON)) return 0;
+    if (!g_fs.looked) fs_lookup();
+    return fs_hooked();
 }
 static void fs_unhook() {
     if (!fs_hooked()) return;
@@ -4545,8 +4555,7 @@ static void fs_set(int on) {
     g_fs_parcel_dtor(parcel);
 }
 static void fs_request(int on) {
-    if (!g_fs.looked) fs_lookup();
-    if (!g_app || !g_fs_parcel || !g_fs_parcel_dtor || !g_fs_set) return;
+    if (!g_app) return;
     if (on) g_fs.on = 1;
     fs_set(on);
     g_fs.on = on;
@@ -4566,7 +4575,7 @@ static int fs_repaint() {
 }
 /* Only with a session: without one page 410 is the plugin's own page and needs its frame (and MENU alone would leave). */
 static void fs_visible(int vis) {
-    if (vis == 1 && !g_fs.on && g_cp_polling && file_exists(CPL_POPUPS_ON)) {
+    if (vis == 1 && !g_fs.on && g_cp_polling && popups_on()) {
         fs_request(1);
         g_bar_back = g_split;   /* entered only once, the first focus change to the pane brings the status bar */
     }
@@ -6416,7 +6425,7 @@ extern "C" void cicplay_hmi_lang(int cic_lang) {
     int lang = cpl_lang_from_cic(cic_lang);
     if (lang == g_lang) return;
     g_lang = lang;
-    clog_val("texts: page language (0 en, 1 de, 2 fr, 3 it, 4 es, 5 nl, 6 pt, 7 pl)", lang);
+    clog_val("texts: page language (0 en, 1 de, 2 fr, 3 it, 4 es, 5 nl, 6 pt, 7 pl, 8 ru, 9 zh)", lang);
     void* app = g_app;
     if (!app) return;
     if (g_set_shown) set_show(app);
