@@ -155,9 +155,10 @@ CarPlay session is on screen:
 - In that mode the stock TerminalUI background (`CPeerL6ToolTUIBackground`) would draw two side panels over CarPlay.
   The plugin hooks that class's vtable in HmiMain's writable data (no code is patched) so that it neither loads nor
   paints them. HmiMain calls these methods through the class's second base, so both parts of the vtable group are
-  hooked; before writing, the plugin checks every entry and the thunks' targets, and leaves everything as it is if
-  one does not match. Tried in a car on B1107-501-1121A; the layout is the same in B1107-501-1123C, B1107-501-1123S,
-  B1203-490-1135A and B1203-490-1215A.
+  hooked; before writing, the plugin checks every entry and the thunks' targets. If one does not match, it hooks
+  nothing, and CarPlay runs as without `popups.on` (`no popups over CarPlay` in plugin.log). Tried in a car on
+  B1107-501-1121A and B1107-501-1123L; the layout is the same in B1107-501-1123C, B1107-501-1123S, B1203-490-1135A and
+  B1203-490-1215A.
 - MENU then reaches the page too and does what `buttons.txt` says (default `home`); `option` (`cic_home`) leaves.
 
 Off, none of this runs and nothing of HmiMain is hooked.
