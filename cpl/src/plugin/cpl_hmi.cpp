@@ -438,6 +438,7 @@ static void src_away_mark(const char* why) {
     clog(why);
 }
 static void src_away_clear() { g_src_away_ms = 0; g_src_app_pre = -1; g_src_app = -1; g_src_back_sent = 0; }
+static void page_empty();      /* page 410 shown without a session: HmiMain opens it again after a sleep (HMI job) */
 static void src_page_back();   /* page 410 shown again while away: the application RADIO picked set again (HMI job) */
 
 
@@ -661,9 +662,11 @@ static void key_event(int focus, const unsigned* values, unsigned valid) {
 /* Visibility of page 410 (component 410, event 11, parameter 23 = bool visible).
  * Emitted by CAbstractContainer::onContainerVisible on both B1009 (1-byte Parcel) and B1107 (Map Variant 19),
  * and NOT withheld on B1107 while videoBuildUp is blocked (unlike event 1 focus). */
+static int g_page_shown = 0;   /* HMI thread */
 static void visible_event(int vis) {
     if (g_logs) clog_val("page 410 visible (-1 not known)", vis);
     if (vis < 0) return;
+    g_page_shown = vis;
     if (!vis) { tilt_release("page hidden"); tui_keys_release("page hidden"); }
     if (cam_page_event(vis, 1)) return;
     if (g_live_disp) {
@@ -674,6 +677,7 @@ static void visible_event(int vis) {
         if (src_away()) { clog("page 410 visible right after another audio source took over -> not a return, CarPlay stays off"); src_page_back(); return; }
         g_focus_left = 0; g_live_user = 1; screen_visible_sync(); clog("page 410 visible -> resume CarPlay display");
     }
+    if (vis && !g_cp_polling) page_empty();
 }
 /* ======================= native HMI services ======================= */
 /* AAPlugin's, with its checks, without its video route: CarPlay's differences are the
@@ -1831,7 +1835,8 @@ enum { JOB_CONNECT_AUTO = 1, JOB_VOICE = 2 /* only a tick: voice_tick() runs in 
        JOB_SRC_APP = 16 /* after the stock RADIO key: read which application HmiMain switched to (src_app_job) */,
        JOB_SRC_BACK = 32 /* page 410 shown again right after it: that application set again (src_back_job) */,
        JOB_RUN = 64 /* one-shot callback from CPPlugin.so to run on the HMI thread (cicplay_hmi_run) */,
-       JOB_PAIR = 128 /* a Bluetooth pairing code came, or went: the pairing page (pair_job) */ };
+       JOB_PAIR = 128 /* a Bluetooth pairing code came, or went: the pairing page (pair_job) */,
+       JOB_PAGE_EMPTY = 512 /* page 410 shown without a session: the plugin's menu instead */ };
 static void pair_job(void* app);
 static void pair_poll();
 static int g_hmi_jobs = 0;
@@ -2447,6 +2452,7 @@ static void auto_tick(void* app) {
     if ((jobs & JOB_CIC_HOME) && g_live_disp && !g_cam) tui_go_cic_home("mfl -> CIC Home");
     if (jobs & JOB_SRC_APP) src_app_job();
     if (jobs & JOB_SRC_BACK) src_back_job();
+    if ((jobs & JOB_PAGE_EMPTY) && g_page_shown && !g_cp_polling) { clog("page 410 without a session -> CarPlay's menu"); cam_event(app, EVENT_MAIN); }
     if (jobs & JOB_PAIR) pair_job(app);
     NativeBackend b(app); long now = mono_ms();
     /* The worker gave up waiting for this job, but it runs now: perform a normal close (hide, reap, release) with a
@@ -4333,6 +4339,9 @@ static void src_app_job() {
         n = put_int(b, n, g_src_app_pre); n = put_str(b, n, ", after "); n = put_int(b, n, cur);
         n = put_str(b, n, ", kept "); n = put_int(b, n, g_src_app); b[n] = 0; clog(b);
     }
+}
+static void page_empty() {
+    if (!hmi_post(JOB_PAGE_EMPTY)) clog("page 410 without a session: left as it is (HMI executor not usable)");
 }
 static void src_page_back() {
     if (g_src_back_sent || g_src_app < 0) return;
