@@ -1482,6 +1482,9 @@ static const char* rgb_missing() {
 }
 /* The user has left the display (focus or page lost, MENU, RADIO): the poll thread hides or stops it. */
 static int user_left() { return g_live_disp && !g_live_user; }
+/* The page was opened again but the hidden picture not shown yet: a session that ends now (Clamp R off, then on again)
+ * must leave the page as with the picture shown, or it stays there empty, black with popups.on. */
+static int hidden_page_open() { return g_disp_hidden && g_live_user; }
 /* Why the display's session is over, 0 while it is on: Disconnect pressed (g_bye, set on the HMI thread, where our jobs
  * run too), the session's poll thread gone, or libcicplay's session ended (cicplay_busy, cleared by its worker). Flags
  * only: any thread. A job of ours can run many seconds after it was queued (HmiMain's executor held one 16 s in the CIC's
@@ -2181,8 +2184,9 @@ struct NativeBackend {
             src_away_clear();
             clog("display ON");
             cam_event(app, EVENT_OPEN_CP);
-        } else if (g_live_disp && (str_eq(s, CPL_MSG_PLAYER_STOPPED) || str_eq(s, CPL_MSG_PLAYER_ERROR) || str_eq(s, CPL_MSG_PLAYER_STOPPING))) {
-            g_live_disp = 0; clog("display OFF");
+        } else if ((g_live_disp || hidden_page_open()) && (str_eq(s, CPL_MSG_PLAYER_STOPPED) || str_eq(s, CPL_MSG_PLAYER_ERROR) || str_eq(s, CPL_MSG_PLAYER_STOPPING))) {
+            clog(g_live_disp ? "display OFF" : "display OFF, hidden: its page was open again");
+            g_live_disp = 0;
             fs_off();
             tilt_release("display off");
             tui_keys_release("display off");
