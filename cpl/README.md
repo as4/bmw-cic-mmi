@@ -161,27 +161,31 @@ CarPlay session is on screen:
   B1203-490-1215A.
 - MENU then reaches the page too and does what `buttons.txt` says (default `home`); `option` (`cic_home`) leaves.
 
-Off, none of this runs and nothing of HmiMain is hooked.
+Without it and `split.on` (below) none of this runs and nothing of HmiMain is hooked.
 
 ## The split screen beside CarPlay
 
-With `popups.on` the CIC's own split screen can stay open beside CarPlay: CarPlay on the left, the pane (map, trip
-computer, entertainment details...) on the right. The CIC opens and closes it itself, with OPTION > **Split screen** on
-any page of its own, or on the CarPlay page and in CarPlay with `option=stock` in `buttons.txt`. OPTION over CarPlay
-opens the CIC's Options without leaving CarPlay.
+With an empty file `split.on` in `CPLSET/` on the stick, the CIC's own split screen can stay open beside CarPlay:
+CarPlay on the left, the pane (map, trip computer, entertainment details...) on the right. It is a switch as
+`popups.on` is, off by default, and works with or without it. The CIC opens and closes the pane itself, with OPTION >
+**Split screen** on any page of its own, or on the CarPlay page and in CarPlay with `option=stock` in `buttons.txt`.
+OPTION over CarPlay opens the CIC's Options without leaving CarPlay.
 
 `tilt_right=split` and `tilt_left=split` in `buttons.txt` move the knob's focus as on the CIC's own pages: right goes
 into the pane, left comes back to CarPlay, and CarPlay stays in view meanwhile. While the split screen is closed they
 do what `pan` does.
 
 While it is open, CarPlay is told to lay itself out in the 760 pixels left of the pane, as a second view area of the
-same display, and gets the whole display back when it is closed. Without `popups.on` the CarPlay picture covers the
-pane, so nothing changes for the phone. `CPLSET/split_width.txt` sets that width: `760` (the default) ends where the
-pane's arc begins and leaves a black strip beside it, `800` or `840` go on under the arc. It takes effect at the next
-Connect.
+same display, and gets the whole display back when it is closed. `CPLSET/split_width.txt` sets that width: `760` (the
+default) ends where the pane's arc begins and leaves a black strip beside it, `800` or `840` go on under the arc. It
+takes effect at the next Connect.
 
-- Page 410 lets the pane be shown through RHMI property 26 (table layout: "mode, first column, last column") in
-  `CPPlugin.xml`; bit 1 of the mode forbids it.
+- HmiMain draws the pane in its menu layer, the same as its popups. Without `popups.on` that layer is shown above
+  CarPlay only while the pane or the Options are open, so popups show over CarPlay then too, and not otherwise. The
+  whole-screen mode and the hooks of `popups.on` are used here as well, with the same checks.
+- Page 410 forbids the pane through RHMI property 26 (table layout: "mode, first column, last column"), bit 1 of the
+  mode, and HmiMain reads it only when it loads the plugin. So the build makes `CPPlugin-split.xml` without that bit,
+  and the installer takes it when the stick has `split.on`.
 - HmiMain has no event for it on a TerminalUI page, so the plugin reads HmiMain's own `CSplitscreen`. It finds it through
   exported symbols, not by address, and checks the instructions and classes on the way there; if one does not match,
   CarPlay keeps the whole display. The layout is the same in B1107-501-1121A, B1107-501-1123C, B1107-501-1123S,

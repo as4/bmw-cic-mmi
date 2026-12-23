@@ -1134,8 +1134,11 @@ static void l1_release(const char* why);
 static unsigned char g_menu_saved = 255;
 static long g_menu_last = 0;
 static unsigned long g_menu_hmi_seen = 0;   /* cicplay_l1_hmi_shows() at our last show */
-static int g_hmi_alpha = 0;                 /* the menu layer's alpha over CarPlay: 255 with popups.on, else 0 */
+static int g_hmi_alpha = 0;                 /* the menu layer's alpha over CarPlay: 255 with popups.on, or beside the split screen */
+static int g_hmi_always = 0;                /* popups.on: 255 the whole time */
 static int popups_on();
+static int over_on();
+static int beside_open();
 static int menu_list_cid() { return g_hmi_alpha ? 256 : CPL_L1_CID_NONE; }
 static int text_ptr(unsigned long v) { return v >= 0x08000000UL && v < 0x09000000UL; }
 static LmgrShow lmgr_show_fn() {
@@ -1359,6 +1362,18 @@ static void cam_event(void* app, unsigned e) {
     }
     g_cam_open = 0; host_trigger(app, e);
 }
+static void menu_alpha(unsigned a) {
+    unsigned long* vt = *(unsigned long**)g_iba_mgr;
+    typedef void (*SetAlpha)(void*, unsigned, unsigned);
+    ((SetAlpha)vt[lm_slot(14)])(g_iba_mgr, (unsigned)g_menu_idx, a);
+    if (!g_cam_b || g_cam_b->need_tuiv) return;   /* committed now on B1107, or HmiMain's next update would replace our list */
+    typedef void* (*Draw)(); void* draw = ((Draw)iba_a(0x08ae34e4UL))();
+    typedef int (*Begin)(void*); typedef void (*End)(void*); typedef void (*Commit)(void*);
+    unsigned long* dvt = draw ? *(unsigned long**)draw : 0;
+    int d = dvt ? ((Begin)dvt[11])(draw) : 0;
+    ((Commit)vt[lm_slot(18)])(g_iba_mgr);
+    if (d == 1) ((End)dvt[9])(draw);
+}
 /* Menu alpha 0 and the show list {CPL_L1_CID_NONE}, each followed by cicplay_l1_assert (a list without cid 28 disables
  * gf 6). menu_hold re-applies it at most every 500 ms only after HmiMain issues its own list (applyLayerSetup replaces
  * ours); unconditionally re-sending every 500 ms blanks L1 until the re-assert and causes a periodic black flash on
@@ -1367,24 +1382,17 @@ static void cam_event(void* app, unsigned e) {
 static int menu_hide() {
     if (!g_menu_hidden) {
         g_menu_hidden = 1; g_menu_idx = -1;
-        g_hmi_alpha = popups_on() ? 255 : 0;
-        if (g_hmi_alpha) clog("popups.on: HMI menu layer kept over CarPlay");
+        g_hmi_always = popups_on();
+        g_hmi_alpha = g_hmi_always || beside_open() ? 255 : 0;
+        if (g_hmi_alpha) clog("HMI menu layer kept over CarPlay");
         if (g_iba_mgr) {
             int i = menu_find_layer();
             unsigned long* vt = *(unsigned long**)g_iba_mgr;
             if (i >= 0 && vt[lm_slot(14)] == iba_a(0x08af0210UL) && vt[lm_slot(15)] == iba_a(0x08af0278UL)) {
                 typedef int (*GetAlpha)(void*, unsigned, unsigned char*);
-                typedef void (*SetAlpha)(void*, unsigned, unsigned);
                 unsigned char a = 255; if (((GetAlpha)vt[lm_slot(15)])(g_iba_mgr, (unsigned)i, &a)) g_menu_saved = a;
-                ((SetAlpha)vt[lm_slot(14)])(g_iba_mgr, (unsigned)i, (unsigned)g_hmi_alpha); g_menu_idx = i;
-                if (g_cam_b && !g_cam_b->need_tuiv) {   /* committed now on B1107, or HmiMain's next update would replace our list */
-                    typedef void* (*Draw)(); void* draw = ((Draw)iba_a(0x08ae34e4UL))();
-                    typedef int (*Begin)(void*); typedef void (*End)(void*); typedef void (*Commit)(void*);
-                    unsigned long* dvt = draw ? *(unsigned long**)draw : 0;
-                    int d = dvt ? ((Begin)dvt[11])(draw) : 0;
-                    ((Commit)vt[lm_slot(18)])(g_iba_mgr);
-                    if (d == 1) ((End)dvt[9])(draw);
-                }
+                g_menu_idx = i;
+                menu_alpha((unsigned)g_hmi_alpha);
             }
         }
     }
@@ -1399,6 +1407,16 @@ static int menu_hide() {
     if (f && rc == 0) g_cp_l1_assert("own show");
     g_menu_last = mono_ms();
     return rc;
+}
+/* split.on alone: the HMI goes over CarPlay when the split screen or the Options open beside it, and away after them. */
+static void menu_over() {
+    if (g_hmi_always || !g_menu_hidden || !g_rgb_shown) return;
+    int a = beside_open() ? 255 : 0;
+    if (a == g_hmi_alpha) return;
+    g_hmi_alpha = a;
+    if (g_menu_idx >= 0 && g_iba_mgr) menu_alpha((unsigned)a);
+    menu_hide();
+    if (g_cp_l1_keep_list) g_cp_l1_keep_list(menu_list_cid());
 }
 static void menu_hold(long now) {
     if (!g_menu_hidden || !g_lmgr_show || now - g_menu_last < 500) return;
@@ -1544,12 +1562,13 @@ static int rgb_show() {
     if (l1 == CPL_L1ST_OFF || l1 == CPL_L1ST_BLOCKED || *(unsigned long*)iba_a(0x091fda28UL) != 0) return 1;
     if (menu_hide() != 0) return 0;
     g_rgb_shown = 1; g_session_shown = 1;
-    /* popups.on: each of HmiMain's lists while the picture is up garbled it for a frame or two; ours stays instead */
-    if (g_cp_l1_keep_list) g_cp_l1_keep_list(g_hmi_alpha ? 256 : 0);
+    /* popups.on, split.on: each of HmiMain's lists while the picture is up garbled it for a frame or two; ours stays instead */
+    int over = over_on();
+    if (g_cp_l1_keep_list) g_cp_l1_keep_list(over ? menu_list_cid() : 0);
     int rc = g_cp_l1_take();
     clog_val("L1: take (0 taken: capture unbound, picture on L1; 1 later by libcicplay; -1 failed -> display stops)", rc);
-    /* the take hands libcicplay's checks on if an earlier session (without popups.on) armed them; they would put {29} back */
-    if (g_hmi_alpha && g_cp_l1_auto_end) g_cp_l1_auto_end();
+    /* the take hands libcicplay's checks on if an earlier session (without the switches) armed them; they would put {29} back */
+    if (over && g_cp_l1_auto_end) g_cp_l1_auto_end();
     return 1;   /* a failed take: libcicplay's route FAILED at its next poll (capture bound), rgb_tick stops the display */
 }
 /* L1 taken from us by HmiMain (cid 28: camera, video) or the video layer 26 on: our list goes, the menu alpha back,
@@ -1581,8 +1600,8 @@ static const char* rgb_begin() {
     clog_val("RGB: cicplay_rgb_start rc (0 ok; cicplay.log has the steps)", rc);
     if (rc != 0) return CPL_MSG_PIC_SETUP_FAILED;
     g_rgb_active = 1; g_rgb_pending = 0;   /* shown at the first DSP picture */
-    /* libcicplay's own show puts up {29}, without the HMI: with popups.on our job shows the picture, with {0x100} */
-    if (g_cp_l1_arm && popups_on()) clog("L1: popups.on: our next job shows the first picture (libcicplay's own show not armed)");
+    /* libcicplay's own show puts up {29}, without the HMI: with popups.on or split.on our job shows the picture */
+    if (g_cp_l1_arm && over_on()) clog("L1: popups.on or split.on: our next job shows the first picture (libcicplay's own show not armed)");
     else if (g_cp_l1_arm) clog_val("L1: libcicplay shows the first picture itself (0 armed, -1 our next job does)", g_cp_l1_arm(&l1_auto));
     return 0;
 }
@@ -4451,7 +4470,7 @@ static void fs_hook(int i, int part, void* obj, void* a, void* b, void* c) {
     void* self = fs_self(part, obj);
     switch (i) {
     case FS_LAYOUT: fs_call(i, part, obj, a, b, c, 0); fs_hide(self); break;
-    case FS_LOAD: fs_call(i, part, obj, a, b, c, file_exists(CPL_POPUPS_ON)); break;
+    case FS_LOAD: fs_call(i, part, obj, a, b, c, over_on()); break;
     case FS_ALPHA:
         fs_call(i, part, obj, a, b, c, 0);
         if (g_fs.on && self == g_fs.hidden) fs_pictures_alpha(self, 0);   /* the call has just given them the peer's */
@@ -4499,14 +4518,14 @@ static void fs_lookup() {
     g_fs_parcel_dtor = (ParcelDtor)dlsym(self, "_ZN3bmw6ParcelD1Ev");
     g_fs_set = (SetPropertyFn)dlsym(self, "_ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE");
     if (!g_fs_parcel || !g_fs_parcel_dtor || !g_fs_set) {
-        clog("popups.on: Parcel(bool), ~Parcel or setProperty not found: no popups over CarPlay");
+        clog("popups.on, split.on: Parcel(bool), ~Parcel or setProperty not found: no popups over CarPlay, no split screen");
         return;
     }
     unsigned long* tui = (unsigned long*)dlsym(self, "_ZTV24CPeerL6ToolTUIBackground");
     unsigned long* base = (unsigned long*)dlsym(self, "_ZTV21CPeerL6ToolBackground");
     unsigned long* bmp = (unsigned long*)dlsym(self, "_ZTV10CGfxBitmap");
     if (bmp && tui_code_ptr(bmp[2 + FS_BMP_ALPHA])) g_fs.bmp_vptr = (unsigned long)(bmp + 2);   /* objects point 8 in */
-    else clog("popups.on: CGfxBitmap's vtable not found: pictures not made transparent");
+    else clog("CGfxBitmap's vtable not found: pictures not made transparent");
     int ok = tui && base;
     long top2 = ok ? (long)tui[FS_TOP2] : 0;
     ok = ok && top2 == (long)base[FS_TOP2] && top2 >= -128 && top2 < 0;
@@ -4520,7 +4539,7 @@ static void fs_lookup() {
     ok = ok && got && got == fs_got(base[kFsSlot[0][FS_PAINT]]);
     for (int i = 0; ok && i < FS_SLOTS; ++i)   /* the hooks call the primary part's methods in place of these thunks */
         ok = fs_thunk_target(tui[kFsSlot[1][i]], top2, got) == tui[kFsSlot[0][i]];
-    if (!ok) { clog("popups.on: the TUI background's vtable is not as expected: no popups over CarPlay"); return; }
+    if (!ok) { clog("popups.on, split.on: the TUI background's vtable is not as expected: no popups over CarPlay, no split screen"); return; }
     g_fs.top2 = top2;
     if (tui[FS_FREEZE] == base[FS_FREEZE] && tui_code_ptr(tui[FS_FREEZE])) g_fs.freeze = tui[FS_FREEZE];
     for (int part = 0; part < 2; ++part)
@@ -4531,16 +4550,19 @@ static void fs_lookup() {
     for (int part = 0; part < 2; ++part)
         for (int i = 0; i < FS_SLOTS; ++i) tui[kFsSlot[part][i]] = kFsHook[part][i];   /* one aligned store each */
     g_fs.vt = tui;
-    char t[112]; unsigned n = put_str(t, 0, "popups.on: TUI background hooked, vtable="); n = put_hex(t, n, (unsigned long)tui);
+    char t[112]; unsigned n = put_str(t, 0, "TUI background hooked, vtable="); n = put_hex(t, n, (unsigned long)tui);
     n = put_str(t, n, " paint="); n = put_hex(t, n, g_fs.orig[0][FS_PAINT]); n = put_str(t, n, " paint via +0x24=");
     n = put_hex(t, n, g_fs.orig[1][FS_PAINT]); t[n] = 0; clog(t);
 }
-/* The switch counts only with the hooks: full screen without them draws the stock TUI's side panels over CarPlay. */
-static int popups_on() {
-    if (!file_exists(CPL_POPUPS_ON)) return 0;
+/* The switches count only with the hooks: full screen without them draws the stock TUI's side panels over CarPlay. */
+static int over_switch(const char* path) {
+    if (!file_exists(path)) return 0;
     if (!g_fs.looked) fs_lookup();
     return fs_hooked();
 }
+static int popups_on() { return over_switch(CPL_POPUPS_ON); }
+static int split_on() { return over_switch(CPL_SPLIT_ON); }
+static int over_on() { return popups_on() || split_on(); }
 static void fs_unhook() {
     if (!fs_hooked()) return;
     for (int part = 0; part < 2; ++part)
@@ -4560,7 +4582,7 @@ static void fs_request(int on) {
     fs_set(on);
     g_fs.on = on;
     if (!on && g_fs.hidden) { fs_pictures_alpha(g_fs.hidden, 255); g_fs.hidden = 0; }
-    clog_val("popups.on: TERMINALUI_FULLSCREEN asked for, value", on);
+    clog_val("TERMINALUI_FULLSCREEN asked for, value", on);
 }
 static void fs_off() { if (g_fs.on) fs_request(0); }
 /* In full screen nothing paints the page's background, so what HmiMain stops drawing over it stays until the whole window
@@ -4575,15 +4597,16 @@ static int fs_repaint() {
 }
 /* Only with a session: without one page 410 is the plugin's own page and needs its frame (and MENU alone would leave). */
 static void fs_visible(int vis) {
-    if (vis == 1 && !g_fs.on && g_cp_polling && popups_on()) {
+    if (vis == 1 && !g_fs.on && g_cp_polling && over_on()) {
         fs_request(1);
         g_bar_back = g_split;   /* entered only once, the first focus change to the pane brings the status bar */
     }
     else if (vis == 0 && g_fs.on) fs_request(0);
 }
 /* ---- the CIC's split screen beside CarPlay ----
- * HmiMain opens and closes it itself (OPTION > Split screen) and draws it over the picture, so only popups.on shows it.
- * CPPlugin.xml's property 26 ("mode,first,last column") lets page 410 have it: bit 1 of the mode forbids it.
+ * HmiMain opens and closes it itself (OPTION > Split screen) and draws it over the picture, in the layer its popups are
+ * in too (menu_over). CPPlugin.xml's property 26 ("mode,first,last column") forbids it on page 410 (bit 1 of the mode);
+ * with split.on the installer takes the XML without that bit, since HmiMain reads it only when it loads the plugin.
  * HmiMain has no event for it on a TerminalUI page (CTerminalUIService::splitScreenStateChanged is empty), so its own
  * CSplitscreen is read. The way there is the handler of that Options row, exported by name:
  *   desktop = CHmiDesktop::getInstance(); setSplitscreenEnabled(desktop, ...); getInstance(); ...
@@ -4602,7 +4625,7 @@ static unsigned long split_call(unsigned long a) {
     return a + 4 + *(const unsigned long*)(((a - 2) & ~3UL) + 4 + (h[-1] & 0xff) * 4);
 }
 static void split_lookup(void* self) {
-    if (g_split_on || !self) return;
+    if (g_split_on || !self || !split_on()) return;
     unsigned long f = (unsigned long)dlsym(self, "_ZN21CMainMenuL6Controller27onBtnActionSplitScreenOnOffEP10CHmiButton");
     unsigned long vd = (unsigned long)dlsym(self, "_ZTV11CHmiDesktop"), vs = (unsigned long)dlsym(self, "_ZTV12CSplitscreen");
     unsigned long get = tui_code_ptr(f) ? split_call(f + SPLIT_GET) : 0, set = get ? split_call(f + SPLIT_SET) : 0;
@@ -4681,6 +4704,15 @@ static void focus_back() {
     g_bar_back = 1;
     hmi_post(JOB_VOICE);   /* a tick now: split_tick */
 }
+/* HmiMain opens or closes the split screen about a second after its Options have closed: the HMI stays over CarPlay for
+ * that long, or it would go away and come back. */
+static int beside_open() {
+    static long at;
+    long now = mono_ms();
+    int opt = g_options_ms && (unsigned long)now - g_options_ms < 2000UL;
+    if (split_beside() || g_bar_away || opt) at = now;
+    return at && now - at < 1500;
+}
 static void split_tick() {
     page_covered_check();
     int on = g_split_on && *g_split_on;
@@ -4690,6 +4722,7 @@ static void split_tick() {
         cicplay_view(on);
         if (!g_bar_away) g_bar_back = 1;   /* the layout changed after the focus came back */
     }
+    menu_over();
     /* HmiMain's status bar: a page opened over CarPlay (the Options, the pane's own menu) shows it, and only entering
        full screen takes it away again. HmiMain handles property 13 at once, so leaving and entering in one go changes
        nothing: page 410 leaves it, and enters it again at a tick asked for at once, after HmiMain has laid the page out
@@ -4760,7 +4793,10 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
     /* Stock RADIO while CarPlay is shown: leave first, then the stock handler (radio screen and source) as before. */
     if (act == CPL_ACT_STOCK && btn == CPL_BTN_RADIO && !is_long && g_live_disp && !g_cam && g_live_user && g_cp_polling)
         radio_leave();
-    if (act == CPL_ACT_STOCK && btn == CPL_BTN_OPTION && g_live_disp) g_options_ms = (unsigned long)mono_ms() | 1UL;
+    if (act == CPL_ACT_STOCK && btn == CPL_BTN_OPTION && g_live_disp) {
+        g_options_ms = (unsigned long)mono_ms() | 1UL;
+        hmi_post(JOB_VOICE);   /* a tick now: menu_over */
+    }
     if (act == CPL_ACT_STOCK) return ((TuiKeyFn)g_tk.orig)(self, key, pressed, is_long, steps);
     if (!(g_live_disp && !g_cam)) return ((TuiKeyFn)g_tk.orig)(self, key, pressed, is_long, steps);
     if (act == CPL_ACT_CIC_HOME) {
@@ -6406,8 +6442,7 @@ extern "C" const cpl_hmi_ops* cicplay_hmi_bind(const cpl_hmi_host* host) {
     hmi_bind_cicplay();
     iba_capture_pu();
     meta_hmi_bind();
-    /* without popups.on nothing of HmiMain's is patched */
-    if (!g_fs.looked && file_exists(CPL_POPUPS_ON)) fs_lookup();
+    over_on();   /* hooks HmiMain's TUI background; without popups.on and split.on nothing of HmiMain's is patched */
 #else
     if (!g_iba_marshal_ok) iba_capture_pu();
 #endif

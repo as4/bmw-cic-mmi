@@ -261,7 +261,7 @@
 
 /* Screen offered to the phone (read at each Connect, cicplay.c): always
  * 1280x480 with one 1280x480 view area (CPL_WIDE_WIDTH), the native L1 route;
- * with popups.on a second one, CPL_SPLIT_WIDTH (or CPL_SPLIT_TXT) wide, for
+ * with split.on a second one, CPL_SPLIT_WIDTH (or CPL_SPLIT_TXT) wide, for
  * beside the CIC's split screen (cpl_hmi.cpp, split_tick).
  * CPL_WIDTH / CPL_UI_WIDTH are only the video ring header's nominal size
  * (video_dsp.c) and the offer's starting values, which cicplay.c replaces.
@@ -292,6 +292,8 @@
  * show list, above L1, instead of alpha 0 and the list {CPL_L1_CID_NONE}, so HmiMain's popups show over CarPlay; page
  * 410 is put in TUI full screen meanwhile (cpl_hmi.cpp, fs_request). Read when CarPlay is shown. */
 #define CPL_POPUPS_ON CPL_DIR "/popups.on"
+/* Switch: the CIC's split screen may stay open beside CarPlay. The installer then takes CPPlugin-split.xml. */
+#define CPL_SPLIT_ON CPL_DIR "/split.on"
 
 /* Native 1280x480 route, the only CarPlay video route: the phone is offered
  * 1280x480 (a 1280x480 view area, CPL_WIDE_MM_W x CPL_WIDE_MM_H), and the DSP writes YCbCr 4:2:2 into surfaces of our own on

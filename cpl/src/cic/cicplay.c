@@ -1841,7 +1841,7 @@ static void *worker(void *arg)
     /* The phone lays out for the 1280x480 panel. */
     ac.width_px = CPL_WIDE_WIDTH;
     ac.view_areas[0].width = CPL_WIDE_WIDTH;
-    if (access(CPL_POPUPS_ON, F_OK) == 0) {   /* only then can the split screen be seen */
+    if (access(CPL_SPLIT_ON, F_OK) == 0) {
         ac.view_areas[1] = ac.view_areas[0];
         ac.view_areas[1].width = split_width();
         ac.view_area_count = 2;
