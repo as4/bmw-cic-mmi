@@ -2453,7 +2453,8 @@ static void auto_tick(void* app) {
     if ((jobs & JOB_CIC_HOME) && g_live_disp && !g_cam) tui_go_cic_home("mfl -> CIC Home");
     if (jobs & JOB_SRC_APP) src_app_job();
     if (jobs & JOB_SRC_BACK) src_back_job();
-    if ((jobs & JOB_PAGE_EMPTY) && g_page_shown && !g_live_disp && !g_cp_polling) { clog("page 410 without a session -> CarPlay's menu"); cam_event(app, EVENT_MAIN); }
+    int stop_leaves = command == 4 && hidden_page_open();   /* the stop below opens the menu itself */
+    if ((jobs & JOB_PAGE_EMPTY) && g_page_shown && !g_live_disp && !g_cp_polling && !stop_leaves) { clog("page 410 without a session -> CarPlay's menu"); cam_event(app, EVENT_MAIN); }
     if (jobs & JOB_PAIR) pair_job(app);
     NativeBackend b(app); long now = mono_ms();
     /* The worker gave up waiting for this job, but it runs now: perform a normal close (hide, reap, release) with a
