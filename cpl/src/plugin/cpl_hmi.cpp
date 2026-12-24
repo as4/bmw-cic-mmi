@@ -2565,14 +2565,14 @@ static void* auto_worker(void*) {
         if (!finish && auto_pending()) {
             pthread_mutex_lock(g_auto_mtx);
             int idle = !g_auto_command && g_auto_phase_seen == AUTO_IDLE && !g_auto_abort;
-            int prep_only = idle && g_hmi_jobs == JOB_PREP, connect = idle && (g_hmi_jobs & JOB_CONNECT_AUTO) != 0;
+            int prep_only = idle && g_hmi_jobs && !(g_hmi_jobs & ~(JOB_PREP | JOB_MEDIA_WATCH)), connect = idle && (g_hmi_jobs & JOB_CONNECT_AUTO) != 0;
             pthread_mutex_unlock(g_auto_mtx);
             if (connect && ao_waits()) prep_only = 1; else connect = 0;
             if (!waiting || (prep_wait && !prep_only)) { waiting = mono_ms(); told_late = 0; }
             prep_wait = prep_only;
             if ((unsigned long)(mono_ms() - waiting) > 15000UL && prep_only) {
                 if (!told_late) { told_late = 1; clog(connect ? "HMI executor: the automatic Connect has waited 15 s; its session is alive, so no give-up: it waits on"
-                                                              : "HMI executor: the display prep's job has waited 15 s; nothing waits on it, so no give-up: it waits on"); }
+                                                              : "HMI executor: a job of the start has waited 15 s; nothing waits on it, so no give-up: it waits on"); }
             } else if ((unsigned long)(mono_ms() - waiting) > 15000UL) {
                 pthread_mutex_lock(g_auto_mtx);
                 int playing = g_auto_phase_seen == AUTO_PLAYING && !g_auto_abort;
