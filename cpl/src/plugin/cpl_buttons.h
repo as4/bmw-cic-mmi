@@ -313,7 +313,7 @@ static int cpl_button_any_tui(const struct CplButtonConfig* cfg) {
     for (i = 0; i < CPL_BTN_TUI_COUNT; ++i) {
         if (cfg->action[i] != CPL_ACT_STOCK) return 1;
     }
-    return 0;
+    return cfg->option_hold != CPL_ACT_PAIR;
 }
 
 static int cpl_button_has_cic_home(const struct CplButtonConfig* cfg) {
