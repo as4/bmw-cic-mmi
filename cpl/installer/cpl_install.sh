@@ -22,7 +22,8 @@
 # switched off to CarPlay's disconnect; without one on the stick the car keeps what it has).
 CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt offdelay.txt"
 # popups.on: the CIC's popups over a full-screen CarPlay (README, "CIC messages over CarPlay").
-CPL_SWITCHES="nosvs.on popups.on"
+# media.on: MEDIA opens the CarPlay page while no session runs (README, "MEDIA without a session").
+CPL_SWITCHES="nosvs.on popups.on media.on"
 [ -f "$USB/CPLSET/switches.list" ] && CPL_SWITCHES="$CPL_SWITCHES $(cat "$USB/CPLSET/switches.list")"
 
 cpl_switches() {

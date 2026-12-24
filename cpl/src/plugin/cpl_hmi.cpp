@@ -1829,7 +1829,9 @@ enum { JOB_CONNECT_AUTO = 1, JOB_VOICE = 2 /* only a tick: voice_tick() runs in 
        JOB_SRC_BACK = 32 /* page 410 shown again right after it: that application set again (src_back_job) */,
        JOB_RUN = 64 /* one-shot callback from CPPlugin.so to run on the HMI thread (cicplay_hmi_run) */,
        JOB_PAIR = 128 /* a Bluetooth pairing code came, or went: the pairing page (pair_job) */,
-       JOB_MEDIA_HOLD = 256 /* MEDIA held (media_hold=carplay): back to CarPlay, or out of it (media_hold_job) */ };
+       JOB_MEDIA_HOLD = 256 /* MEDIA held (media_hold=carplay): back to CarPlay, or out of it (media_hold_job) */,
+       JOB_MEDIA_WATCH = 1024 /* media.on, once after the load: the MEDIA key watched without a session (media_watch_job) */,
+       JOB_MEDIA_PAGE = 2048 /* media.on: MEDIA pressed without a session, CarPlay's page instead of the AUX one */ };
 static void pair_job(void* app);
 static void pair_poll();
 static int g_hmi_jobs = 0;
@@ -2407,6 +2409,7 @@ static void src_app_job();
 static void src_back_job();
 static int tui_go_cic_home(const char* why = "option -> CIC Home");
 static void media_hold_job(void* app);
+static void media_watch_job();
 /* HMI thread: phone sent requestUI (user selected the CarPlay OEM exit icon).
  * Hide the picture right away (keeping background audio if 0x80 is ours, else stopping)
  * and jump to CIC Home (or CarPlay page 20 if appmgr is unavailable). */
@@ -2447,6 +2450,8 @@ static void auto_tick(void* app) {
     if (jobs & JOB_SRC_BACK) src_back_job();
     if (jobs & JOB_PAIR) pair_job(app);
     if (jobs & JOB_MEDIA_HOLD) media_hold_job(app);
+    if (jobs & JOB_MEDIA_WATCH) media_watch_job();
+    if ((jobs & JOB_MEDIA_PAGE) && !g_cp_polling) { clog("media.on: MEDIA -> CarPlay's page"); cam_event(app, EVENT_MAIN); }
     NativeBackend b(app); long now = mono_ms();
     /* The worker gave up waiting for this job, but it runs now: perform a normal close (hide, reap, release) with a
        worker again so cicaalive and audio are not left held. */
@@ -2927,7 +2932,7 @@ static void close_shown(void* app) {
     char cp[160]; if (app && g_cp_result) status_show(app, snap(g_cp_result(), cp, sizeof cp));
 }
 static void keys_install();
-static void keys_restore();
+static void keys_restore(int session_end);
 /* The poll thread's second. While the display start waits only for the phone's video or for auxsrc, it ends as soon as both
  * are there. */
 static void poll_wait(int starting) {
@@ -3001,7 +3006,7 @@ static void* cp_poll_thread(void*) {
     /* 0x31 still held (voice with the picture hidden): the worker releases it once it
        sees the session gone; wake it in case it is idle. */
     if ((g_v.st != V_IDLE || g_p.st != P_IDLE) && !auto_busy_control()) hmi_post(JOB_VOICE);
-    keys_restore();
+    keys_restore(1);
     dsp_release();
     ao_done(g_session_shown);
     char rs[160]; snap(g_cp_result(), rs, sizeof rs);
@@ -5280,6 +5285,11 @@ static struct {
     } k[MH_KEYS];
     unsigned logged;
 } g_mh;
+/* media.on: CarPlay plays on the AUX input and the CIC keeps that source over its sleep, so without a session MEDIA would
+ * open the AUX page. 17: HmiMain's number for that input. */
+static int g_media_on = 0;
+enum { SOURCE_AUX = 17 };
+static int media_ours() { return g_media_on && !g_cp_polling && !g_cam && cpl_meta_hmi_source() == SOURCE_AUX; }
 static int mh_active(int k) {
     if (!g_cp_polling || g_cam) return 0;
     if (k == MH_MEDIA) return btn_cfg()->media_hold;
@@ -5302,6 +5312,12 @@ static int mh_hook(void* pu, void* e) {
     pthread_mutex_lock(g_mh.mtx);
     unsigned char* held = g_mh.k[k].held; void* held_pu = g_mh.k[k].held_pu;
     long now = mono_ms();
+    if (pressed && !lng && k == MH_MEDIA && media_ours() && hmi_post(JOB_MEDIA_PAGE)) {
+        g_mh.k[k].held = 0; g_mh.k[k].done = 1;
+        pthread_mutex_unlock(g_mh.mtx);
+        mh_release(ev);
+        return g_mh.orig(pu, e);
+    }
     if (pressed && !lng) {
         int take = mh_active(k);
         g_mh.k[k].held = take ? ev : 0; g_mh.k[k].held_pu = pu; g_mh.k[k].held_ms = now; g_mh.k[k].done = 0;
@@ -5335,7 +5351,7 @@ static int mh_hook(void* pu, void* e) {
 }
 static void mh_install(void* self) {
     if (g_mh.pu) return;
-    if (!btn_cfg()->media_hold && btn_cfg()->option_hold == CPL_ACT_PAIR) { clog("media_hold, option_hold: off (buttons.txt)"); return; }
+    if (!g_media_on && !btn_cfg()->media_hold && btn_cfg()->option_hold == CPL_ACT_PAIR) { clog("media_hold, option_hold: off (buttons.txt)"); return; }
     if (!g_mh.mtx_ok) g_mh.mtx_ok = pthread_mutex_init(g_mh.mtx, 0) == 0;
     unsigned long* ev_vt = self ? (unsigned long*)dlsym(self, "_ZTV19CHmiControllerEvent") : 0;
     unsigned long* vt = g_iba_marshal_ok && g_iba_pu ? *(unsigned long**)g_iba_pu : 0;
@@ -5356,10 +5372,12 @@ static void mh_install(void* self) {
     *(unsigned long* volatile*)g_mh.pu = g_mh_vt + MH_VT_HEAD;   /* one aligned store */
     clog_val("media_hold, option_hold: held keys watched, vtable copied from", (int)vt);
 }
-static void mh_restore() {
+static void mh_restore(int keep) {
     if (!g_mh.pu) return;
-    if (*(unsigned long**)g_mh.pu == g_mh_vt + MH_VT_HEAD) *(unsigned long* volatile*)g_mh.pu = g_mh.vt;
-    g_mh.pu = 0;
+    if (!keep) {
+        if (*(unsigned long**)g_mh.pu == g_mh_vt + MH_VT_HEAD) *(unsigned long* volatile*)g_mh.pu = g_mh.vt;
+        g_mh.pu = 0;
+    }
     for (int k = 0; k < MH_KEYS; ++k) {
         pthread_mutex_lock(g_mh.mtx);
         unsigned char* held = g_mh.k[k].held; void* held_pu = g_mh.k[k].held_pu;
@@ -5367,6 +5385,11 @@ static void mh_restore() {
         pthread_mutex_unlock(g_mh.mtx);
         if (held) { mh_release(held); g_mh.orig(held_pu, held); clog("media_hold: session end, the held press went on as a release"); }
     }
+}
+static void media_watch_job() {
+    g_media_on = 1;
+    mh_install(dlopen(0, 2));
+    clog_val("media.on: MEDIA watched, the CIC's source is", cpl_meta_hmi_source());
 }
 /* HMI thread (JOB_MEDIA_HOLD): which way is decided here, as the picture is now. */
 static void media_hold_job(void* app) {
@@ -5422,7 +5445,7 @@ static void keys_install() {
     gps_install(self);
 }
 /* Only gives an entry back if it still holds our hook: what was there before (another plugin's hook, or HmiMain's). */
-static void keys_restore() {
+static void keys_restore(int session_end) {
     for (int k = 0; k < 2; ++k) {
         KeyHook& h = g_kh[k];
         if (!h.slot) continue;
@@ -5439,7 +5462,7 @@ static void keys_restore() {
     ptt_restore();
     tel_restore();
     tui_key_restore();
-    mh_restore();
+    mh_restore(session_end && g_media_on);
     tuiv_restore();
     gps_restore();
 }
@@ -5769,6 +5792,7 @@ static void hmi_ao_loop(volatile int* quit_flag) {
     int dwatch = 0, dw_on = 0, dw_arr = 0, dw_seen = 0, dw_gone = 0;
     long dw_ms = 0;
     void* self = dlopen(0, 2);
+    if (file_exists(CPL_MEDIA_ON) && !hmi_post(JOB_MEDIA_WATCH)) clog("media.on: HMI executor not usable, MEDIA is not watched");
     if (!g_mme_mtx_ready) g_mme_mtx_ready = pthread_mutex_init(g_mme_mtx, 0) == 0;
     g_mme_t0 = mono_ms();
     while (!(*quit_flag) && g_app) {
@@ -6263,7 +6287,7 @@ static void hmi_on_visible(int vis) {
 static void hmi_destroy() {
     g_prep_stop = 1;
     mme_stop("plugin quit");   /* first: a paused owner's manual sync is not left paused */
-    keys_restore();
+    keys_restore(0);
     fs_unhook();
     clamp_restore();
     tilt_release("plugin destroyed");
