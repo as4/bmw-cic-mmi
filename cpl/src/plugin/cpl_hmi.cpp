@@ -4660,7 +4660,7 @@ static int code_is(unsigned long a, const unsigned long* sig) {
     return c[0] == sig[0] && c[1] == sig[1] && c[2] == sig[2] && c[3] == sig[3];
 }
 static void bar_lookup(void* self) {
-    if (g_bar.set || !self) return;
+    if (g_bar.set || !self || !over_on()) return;
     unsigned long f = (unsigned long)dlsym(self, "_ZN19CNaviMainController22onBtnHddUpdateProgressEP10CHmiButton");
     unsigned long p = (unsigned long)dlsym(self, "_ZN23CHmiStatusbarController17onPropertyChangedE17ESystemProperties");
     unsigned long vt = (unsigned long)dlsym(self, "_ZTV23CHmiStatusbarController");

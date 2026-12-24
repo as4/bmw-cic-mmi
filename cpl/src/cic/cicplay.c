@@ -2164,6 +2164,8 @@ static void *worker(void *arg)
                  airplay_set_night_mode(airplay, night_now != 0) == 0 ? "sent" : "kept for the session's start");
         }
         int view_now = g_view;
+        if (g_state != AIRPLAY_STATE_ACTIVE)
+            view_was = ac.initial_view_area;   /* a phone that comes back starts in it again */
         if (view_now != view_was && ac.view_area_count > 1 && g_state == AIRPLAY_STATE_ACTIVE) {
             view_was = view_now;
             LOGI(TAG, "view area %d (%d wide): rc %d", view_now, ac.view_areas[view_now].width,
