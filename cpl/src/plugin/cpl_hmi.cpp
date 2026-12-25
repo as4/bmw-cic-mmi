@@ -4595,7 +4595,7 @@ static const int kFsSlot[2][FS_SLOTS] = {{26, 27, 28, 31, 42}, {117, 118, 119, 1
 static const int kFsSame[2][FS_SLOTS][2] = {{{23, 29}, {23, 29}, {23, 29}, {30, 32}, {41, 44}},
                                             {{116, 120}, {116, 120}, {116, 120}, {100, 102}, {71, 73}}};   /* the base's too */
 static const char* const kFsName[FS_SLOTS] = {"layout", "free", "load", "alpha", "paint"};
-struct FsState { int on; int looked; unsigned long* vt; long top2; unsigned long orig[2][FS_SLOTS];
+struct FsState { int on; int looked; int no_panels; unsigned long* vt; long top2; unsigned long orig[2][FS_SLOTS];
                  unsigned long base[FS_SLOTS]; int calls[FS_SLOTS]; unsigned long bmp_vptr; void* hidden; int pic_logs; };
 static FsState g_fs;
 typedef void (*ParcelFromBool)(void*, bool);
@@ -4718,7 +4718,7 @@ static void fs_lookup() {
     unsigned long* tui = (unsigned long*)dlsym(self, "_ZTV24CPeerL6ToolTUIBackground");
     unsigned long* base = (unsigned long*)dlsym(self, "_ZTV21CPeerL6ToolBackground");
     unsigned long* bmp = (unsigned long*)dlsym(self, "_ZTV10CGfxBitmap");
-    if (!tui) { clog("popups.on: no TUI background class in this HmiMain (B1009 and older): no side panels to hide"); return; }
+    if (!tui) { g_fs.no_panels = 1; clog("popups.on: no TUI background class in this HmiMain (B1009 and older): no side panels to hide"); return; }
     if (bmp && tui_code_ptr(bmp[2 + FS_BMP_ALPHA])) g_fs.bmp_vptr = (unsigned long)(bmp + 2);   /* objects point 8 in */
     else clog("popups.on: CGfxBitmap's vtable not found: pictures not made transparent");
     int ok = base != 0;
@@ -4751,11 +4751,11 @@ static void fs_lookup() {
     n = put_str(t, n, " paint="); n = put_hex(t, n, g_fs.orig[0][FS_PAINT]); n = put_str(t, n, " paint via +0x24=");
     n = put_hex(t, n, g_fs.orig[1][FS_PAINT]); t[n] = 0; clog(t);
 }
-/* The switch counts only with the hooks: full screen without them draws the stock TUI's side panels over CarPlay. */
+/* The switch counts only where the stock TUI's side panels are hooked or do not exist: full screen would draw them over CarPlay. */
 static int popups_on() {
     if (!file_exists(CPL_POPUPS_ON)) return 0;
     if (!g_fs.looked) fs_lookup();
-    return fs_hooked();
+    return fs_hooked() || g_fs.no_panels;
 }
 static void fs_unhook() {
     if (!fs_hooked()) return;
