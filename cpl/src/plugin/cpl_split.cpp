@@ -80,7 +80,7 @@ static void split_lookup(void* self) {
     if (g_sp.enabled || !self || !file_exists(CPL_SPLIT_ON) || !popups_on()) return;
     enum { FREEZE = 81 };   /* a slot of the page background's second base, CPeerWindow */
     unsigned long* base = (unsigned long*)dlsym(self, "_ZTV21CPeerL6ToolBackground");
-    if (base && tui_code_ptr(base[FREEZE]) && g_fs.vt[FREEZE] == base[FREEZE]) g_sp.freeze = (FreezeFn)base[FREEZE];
+    if (base && fs_hooked() && tui_code_ptr(base[FREEZE]) && g_fs.vt[FREEZE] == base[FREEZE]) g_sp.freeze = (FreezeFn)base[FREEZE];
     if (g_sp.freeze && split_find_bar(self)) g_sp.enabled = split_find_state(self);
     clog(g_sp.enabled ? "split.on: HmiMain's split screen found" : "split.on: HmiMain's split screen not as expected: popups only");
 }
