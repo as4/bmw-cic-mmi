@@ -38,6 +38,7 @@
     </actions>
     <models>
       <raDataModel id="382" />
+      <imageIdModel id="700" imageId="770002" />
       <raDataModel id="386" />
       <raDataModel id="395" />
       <raDataModel id="396" />
@@ -163,5 +164,8 @@
       <actionEvent id="407" action="404" />
       <actionEvent id="524" action="523" />
     </events>
+    <entryButton id="701" action="303" text="Apple CarPlay" imageModel="700">
+      <properties><property id="22" value="true" /></properties>
+    </entryButton>
   </pluginApp>
 </pluginApps>
