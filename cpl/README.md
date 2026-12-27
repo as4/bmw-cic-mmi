@@ -172,6 +172,11 @@ same display, and gets the whole display back when it is closed. `CPLSET/split_w
 default) ends where the pane's arc begins and leaves a black strip beside it, `800` or `840` go on under the arc. It
 takes effect at the next Connect.
 
+An empty file `split_arc.off` in `CPLSET/`, beside `split.on`, takes away the arc at the pane's left edge while the
+focus is in CarPlay. A black line is left between the two, as beside the Main Menu, and CarPlay goes on up to it: 838
+pixels, unless `split_width.txt` says otherwise. With the focus in the pane the arc is there, as it belongs to the
+pane's menu.
+
 On a CIC whose software is not as expected, `split.on` shows the CIC's messages only (`popups only` in `plugin.log`). The
 split screen was tried in a car on B1107-501-1121A; HmiMain is laid out the same in B1107-501-1123C, B1107-501-1123S,
 B1203-490-1135A and B1203-490-1215A.
