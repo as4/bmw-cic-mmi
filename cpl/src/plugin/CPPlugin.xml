@@ -38,7 +38,6 @@
     </actions>
     <models>
       <raDataModel id="382" />
-      <imageIdModel id="700" imageId="770002" />
       <raDataModel id="386" />
       <raDataModel id="395" />
       <raDataModel id="396" />
@@ -78,6 +77,7 @@
       <raDataModel id="666" />
       <raDataRequestModel id="430" modelType="vehicle.location" />
       <raDataRequestModel id="431" modelType="mmi.language" />
+      <imageIdModel id="700" imageId="770002" />
     </models>
     <hmiStates>
       <hmiState id="20" text="Apple CarPlay">
