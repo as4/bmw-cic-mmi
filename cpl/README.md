@@ -159,9 +159,10 @@ from the stick's `CPLSET/` to the CIC (`/mnt/hbdebug/cpl`). Any other file there
 it, and `switches.list` itself stays on the stick. `CPLINSTALL.TXT` lists each file copied as `SWITCH_SET` and each one
 removed as `SWITCH_REMOVED`.
 
-Most files are only ever copied: a stick without one leaves the CIC's copy as it is. `nosvs.on` and the files named in
-`switches.list` (the stick names `maxfps.txt` and `autostart.off`) follow the stick both ways: one the stick does not
-have is removed from the CIC, but not `nosvs.on` on a CIC without the voice control FSC (see its row).
+Most files are only ever copied: a stick without one leaves the CIC's copy as it is. `nosvs.on`, `split.on`,
+`split_arc.off` and the files named in `switches.list` (the stick names `maxfps.txt`, `autostart.off` and
+`split_width.txt`) follow the stick both ways: one the stick does not have is removed from the CIC, but not `nosvs.on`
+on a CIC without the voice control FSC (see its row).
 
 | File | What it sets | No file on the CIC |
 | --- | --- | --- |
@@ -173,9 +174,12 @@ have is removed from the CIC, but not `nosvs.on` on a CIC without the voice cont
 | `logs.on` | **Logging**, see [Settings](#settings-on-the-cic-settings-button). The stick has one. Past 4 MB a log becomes `<name>.old`, in place of the one before, and a new one begins | off |
 | `autostart.off` | **Auto-open** off, see [Settings](#settings-on-the-cic-settings-button). A stick without it turns Auto-open on | Auto-open on |
 | `popups.on` | [CIC messages over CarPlay](#cic-messages-over-carplay) | off |
+| `split.on` | [the split screen beside CarPlay](#the-split-screen-beside-carplay). A stick without it turns this off | off |
+| `split_arc.off` | with `split.on`, the pane without its arc. A stick without it brings the arc back | the arc is there |
+| `split_width.txt` | CarPlay's width beside the pane: `760`, `800` or `840` pixels | `760`, or `838` with `split_arc.off` |
 | `apnnav.on` | the experimental navigation prompts on Asian CICs, see [Troubleshooting](#troubleshooting) | off |
 | `nosvs.on` | makes the CIC act as if its voice control FSC (`00170001.swt`) were there; the `SVS` coding is still needed. The installer creates it by itself on a CIC without that file (`CPLINSTALL.TXT`: `SVS_FSC_MISSING`, then `SWITCH_AUTO nosvs.on`, or `SWITCH_KEEP nosvs.on` when an empty one is there already) | off |
-| `switches.list` | file names, one per line, that follow the stick both ways as above. Without it `maxfps.txt` and `autostart.off` are not copied at all | (stays on the stick) |
+| `switches.list` | file names, one per line, that follow the stick both ways as above. Without it `maxfps.txt`, `autostart.off` and `split_width.txt` are not copied at all | (stays on the stick) |
 
 The install menu's **Config** also sets Auto-open, `drive.txt`, `offdelay.txt` and `apnnav.on`, on the CIC and on the
 stick ([install menu](../com/instmenu/README.md)). `name.txt`, `drive.txt`, `maxfps.txt`, `offdelay.txt` and
