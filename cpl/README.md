@@ -176,7 +176,7 @@ on a CIC without the voice control FSC (see its row).
 | `popups.on` | [CIC messages over CarPlay](#cic-messages-over-carplay) | off |
 | `split.on` | [the split screen beside CarPlay](#the-split-screen-beside-carplay). A stick without it turns this off | off |
 | `split_arc.off` | with `split.on`, the pane without its arc. A stick without it brings the arc back | the arc is there |
-| `split_width.txt` | CarPlay's width beside the pane: `760`, `800` or `840` pixels | `760`, or `838` with `split_arc.off` |
+| `split_width.txt` | CarPlay's width beside the pane: `760`, `800` or `840` pixels. The stick has none | `760`, or `838` with `split_arc.off` |
 | `apnnav.on` | the experimental navigation prompts on Asian CICs, see [Troubleshooting](#troubleshooting) | off |
 | `nosvs.on` | makes the CIC act as if its voice control FSC (`00170001.swt`) were there; the `SVS` coding is still needed. The installer creates it by itself on a CIC without that file (`CPLINSTALL.TXT`: `SVS_FSC_MISSING`, then `SWITCH_AUTO nosvs.on`, or `SWITCH_KEEP nosvs.on` when an empty one is there already) | off |
 | `switches.list` | file names, one per line, that follow the stick both ways as above. Without it `maxfps.txt`, `autostart.off` and `split_width.txt` are not copied at all | (stays on the stick) |
