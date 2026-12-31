@@ -104,11 +104,21 @@ static struct {
 } g_arc;
 
 /* The edge picture is 150 wide: the arc, the right end of the page beside it, and from column 138 on the pane, which
- * starts with a black line. */
-static void edge_paint(void* self, void* window, void* part, void*) {
-    static const long pane[4] = {138, 0, 12, 480}, all[4] = {0, 0, 1280, 480};   /* in the window: x, y, width, height */
-    g_arc.clip(window, pane);
+ * starts with a black line. For a pane that starts earlier these columns are painted twice, moved to the left and then
+ * in their place, where only what the first painting left open is shown. */
+enum { EDGE_X = 1, EDGE_PANE = 138, EDGE_WIDE = 12 };
+static void edge_part(void* self, void* window, void* part, long from, long width, long left) {
+    const long shown[4] = {from, 0, width, 480};   /* in the window: x, y, width, height */
+    g_arc.clip(window, shown);
+    ((long*)self)[EDGE_X] -= left;
     ((PeerFn)g_arc.bitmap_paint)(self, window, part, 0);
+    ((long*)self)[EDGE_X] += left;
+}
+static void edge_paint(void* self, void* window, void* part, void*) {
+    static const long all[4] = {0, 0, 1280, 480};
+    const long early = CPL_SPLIT_PANE - cicplay_split_pane();
+    if (early) edge_part(self, window, part, EDGE_PANE - early, EDGE_WIDE, early);
+    edge_part(self, window, part, EDGE_PANE + (early ? EDGE_WIDE - early : 0), early ? early : EDGE_WIDE, 0);
     g_arc.clip(window, all);
 }
 /* HmiMain's function that clips a window's painting is not exported; the text pane's painting calls it. */

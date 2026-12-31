@@ -2112,17 +2112,27 @@ static void cpu_log(const struct cpu_mark *a, const struct cpu_mark *b)
 
 /* ---------------- worker ---------------- */
 int cicplay_stopping(void);
+static volatile int g_split_pane;
 static int split_width(void)
 {
     FILE *f = fopen(CPL_SPLIT_TXT, "r");
-    int v, w = access(CPL_SPLIT_ARC_OFF, F_OK) == 0 ? CPL_SPLIT_WIDTH_NO_ARC : CPL_SPLIT_WIDTH;
+    int w = 0, pane = 0, width = access(CPL_SPLIT_ARC_OFF, F_OK) == 0 ? CPL_SPLIT_WIDTH_NO_ARC : CPL_SPLIT_WIDTH;
     if (f) {
-        if (fscanf(f, "%d", &v) == 1 && (v == 760 || v == 800 || v == 840))
-            w = v;
+        if (fscanf(f, "%d %d", &w, &pane) >= 1 && w >= 640 && w <= 960)
+            width = w;
         fclose(f);
     }
-    LOGI(TAG, "view area beside the split screen: %d wide%s", w, f ? " (" CPL_SPLIT_TXT ")" : "");
-    return w;
+    g_split_pane = pane >= CPL_SPLIT_PANE_MIN && pane <= CPL_SPLIT_PANE ? pane : CPL_SPLIT_PANE_NO_ARC;
+    LOGI(TAG, "view area beside the split screen: %d wide%s, the pane without the arc from %d", width,
+         f ? " (" CPL_SPLIT_TXT ")" : "", g_split_pane);
+    return width;
+}
+/* The HMI thread's; split_width() has set it at Connect, unless the pane is painted before one. */
+int cicplay_split_pane(void)
+{
+    if (!g_split_pane)
+        split_width();
+    return g_split_pane;
 }
 
 static void on_usb_restart(int up);

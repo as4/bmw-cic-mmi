@@ -140,6 +140,7 @@ int cicplay_l1_arm(int (*)(int));
 int cicplay_l1_auto_end(void);
 int cicplay_take_request_ui(void);
 int cicplay_call_state(void);
+int cicplay_split_pane(void);
 void cicplay_night(int);
 void cicplay_screen_visible(int);
 void cicplay_view(int);

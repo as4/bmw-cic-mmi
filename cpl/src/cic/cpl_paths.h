@@ -296,8 +296,13 @@
 #define CPL_UI_WIDTH 720
 #define CPL_WIDE_WIDTH 1280
 #define CPL_SPLIT_WIDTH 760 /* what the CIC's split screen leaves: the arc of its pane starts at 764 at the top */
-#define CPL_SPLIT_WIDTH_NO_ARC 838 /* the pane starts at 838, with a black line, and lies over CarPlay */
-/* 760, 800 or 840 in place of these two: wider runs under the pane's arc instead of leaving black beside it */
+/* Without the arc the pane starts at 838, with a black line. In a car an iPhone drew about 8 columns less than asked for
+ * (832 gave 824, 840 gave 833): so 840, and the pane's edge is painted from 833 on (cpl_split.cpp, edge_paint). */
+#define CPL_SPLIT_WIDTH_NO_ARC 840
+#define CPL_SPLIT_PANE_NO_ARC 833
+#define CPL_SPLIT_PANE 838
+#define CPL_SPLIT_PANE_MIN 826
+/* "WIDTH [PANE]" in place of these: CarPlay's width, 640..960, and the pane's first column without the arc, 826..838 */
 #define CPL_SPLIT_TXT CPL_DIR "/split_width.txt"
 #define CPL_WIDE_MM_W 209
 #define CPL_WIDE_MM_H 78
