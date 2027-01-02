@@ -26,8 +26,8 @@
 # the install menu's Config, whose choice a stick without it keeps.
 CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt offdelay.txt popups.on apnnav.on"
 # split.on: the CIC's split screen may stay open beside CarPlay (README, "The split screen beside CarPlay").
-# split_arc.off: with it, the pane without the arc at its left edge.
-CPL_SWITCHES="nosvs.on split.on split_arc.off"
+# split_edge.txt: with it, the look of the pane's left edge.
+CPL_SWITCHES="nosvs.on split.on split_edge.txt"
 [ -f "$USB/CPLSET/switches.list" ] && CPL_SWITCHES="$CPL_SWITCHES $(cat "$USB/CPLSET/switches.list")"
 
 # True while the stick is still mounted: checked right before any "not on the stick" removal so a stick pulled early

@@ -2112,19 +2112,36 @@ static void cpu_log(const struct cpu_mark *a, const struct cpu_mark *b)
 
 /* ---------------- worker ---------------- */
 int cicplay_stopping(void);
-static volatile int g_split_pane;
+static volatile int g_split_pane, g_split_edge;
+static int split_edge(void)
+{
+    static const char *const names[CPL_EDGES] = {"arc", "thin", "bmw", "shadow", "none"};
+    char word[8] = "";
+    FILE *f = fopen(CPL_SPLIT_EDGE, "r");
+    if (!f)
+        return CPL_EDGE_ARC;
+    if (fscanf(f, "%7s", word) != 1)
+        word[0] = 0;
+    fclose(f);
+    for (int i = 0; i < CPL_EDGES; i++)
+        if (strcmp(word, names[i]) == 0)
+            return i;
+    LOGW(TAG, CPL_SPLIT_EDGE ": \"%s\" is not arc, thin, bmw, shadow or none: arc", word);
+    return CPL_EDGE_ARC;
+}
 static int split_width(void)
 {
+    int w = 0, pane = 0, edge = split_edge(), width = edge != CPL_EDGE_ARC ? CPL_SPLIT_WIDTH_NO_ARC : CPL_SPLIT_WIDTH;
     FILE *f = fopen(CPL_SPLIT_TXT, "r");
-    int w = 0, pane = 0, width = access(CPL_SPLIT_ARC_OFF, F_OK) == 0 ? CPL_SPLIT_WIDTH_NO_ARC : CPL_SPLIT_WIDTH;
+    g_split_edge = edge;
     if (f) {
         if (fscanf(f, "%d %d", &w, &pane) >= 1 && w >= 640 && w <= 960)
             width = w;
         fclose(f);
     }
     g_split_pane = pane >= CPL_SPLIT_PANE_MIN && pane <= CPL_SPLIT_PANE ? pane : CPL_SPLIT_PANE_NO_ARC;
-    LOGI(TAG, "view area beside the split screen: %d wide%s, the pane without the arc from %d", width,
-         f ? " (" CPL_SPLIT_TXT ")" : "", g_split_pane);
+    LOGI(TAG, "view area beside the split screen: %d wide%s, edge %d (0 arc, 1 thin, 2 bmw, 3 shadow, 4 none), the pane without the arc from %d",
+         width, f ? " (" CPL_SPLIT_TXT ")" : "", edge, g_split_pane);
     return width;
 }
 /* The HMI thread's; split_width() has set it at Connect, unless the pane is painted before one. */
@@ -2133,6 +2150,11 @@ int cicplay_split_pane(void)
     if (!g_split_pane)
         split_width();
     return g_split_pane;
+}
+int cicplay_split_edge(void)
+{
+    cicplay_split_pane();
+    return g_split_edge;
 }
 
 static void on_usb_restart(int up);

@@ -14,7 +14,7 @@
  *
  * CPPlugin.xml's property 26 forbids the split screen on page 410; the installer takes CPPlugin-split.xml with split.on.
  *
- * split_arc.off: the pane without the arc at its left edge (arc_paint). */
+ * split_edge.txt: the pane without the arc at its left edge (arc_paint). */
 
 typedef void (*FreezeFn)(void*, int);
 typedef const unsigned long* (*FindControllerFn)(const char*);
@@ -80,13 +80,15 @@ static int split_find_bar(void* self) {
 }
 static int split_open() { return g_sp.open && g_fs.on; }
 
-/* split_arc.off. The arc is what the pane's background paints left of the pane itself, over CarPlay: the frame's edge, the
+/* split_edge.txt. The arc is what the pane's background paints left of the pane itself, over CarPlay: the frame's edge, the
  * round button, the glow beside it. For the time of one painting the button and the glow are made invisible and the edge
  * paints only its right end, the pane's own first columns, so HmiMain's own state never changes. Only while CarPlay has
  * the focus: with the focus in the pane the arc is its menu's. */
 enum { ARC_PAINT = 42, ARC_PAINT2 = 71, ARC_TOP2 = 60, ARC_PANES = 3, PART_VISIBLE = 0x28 / 4 };
-enum { BITMAP_PAINT = 4, BITMAP_WORDS = 23, PAINT_CLIPS = 0x122 };
+enum { BITMAP_PAINT = 4, BITMAP_WORDS = 23, LABEL_PAINT = 21 };
+typedef void* (*WindowsFn)(void);
 typedef void (*ClipFn)(void* window, const long* rect);
+typedef void (*FillFn)(void* windows, void* window, const long* rect, unsigned long argb);
 static const char* const kArcPane[ARC_PANES] = {"_ZTV37CPeerL6TextSplitScreenTableBackground",
     "_ZTV36CPeerL6MapSplitScreenTableBackground", "_ZTV33CPeerL6SplitScreenTableBackground"};
 enum { ARC_BITMAP, ARC_BUTTON, ARC_KINDS };
@@ -99,7 +101,9 @@ static struct {
     unsigned long* vt[ARC_PANES];
     unsigned long paint[ARC_PANES], paint2[ARC_PANES], kind[ARC_KINDS];
     unsigned long bitmap_paint, edge_vt[BITMAP_WORDS];   /* CGfxBitmap's vtable with edge_paint */
+    WindowsFn windows;   /* HmiMain's window manager */
     ClipFn clip;
+    FillFn fill;
     int on;
 } g_arc;
 
@@ -107,6 +111,17 @@ static struct {
  * starts with a black line. For a pane that starts earlier these columns are painted twice, moved to the left and then
  * in their place, where only what the first painting left open is shown. */
 enum { EDGE_X = 1, EDGE_PANE = 138, EDGE_WIDE = 12 };
+/* The arc also casts a shadow on the page, and the pane alone looks cut off without one. So a narrow one over CarPlay's
+ * last columns, and a light edge on the pane itself, for a dark map, where a shadow does not show. It has the colour of
+ * the line under the pane's title. */
+enum { SEAM_SHADOW = 5, SEAM_LIGHT = 3 };
+static const unsigned long kSeamShadow[SEAM_SHADOW] = {0x1a000000, 0x38000000, 0x61000000, 0x94000000, 0xcc000000};
+static const unsigned long kSeamLight[CPL_EDGES][SEAM_LIGHT] = {   /* CPL_EDGE_* */
+    {0, 0, 0}, {0x31ffffff, 0x0dffffff, 0}, {0x31ffffff, 0x22ffffff, 0x08ffffff}, {0, 0, 0}, {0, 0, 0}};
+static void seam_column(void* window, long x, unsigned long argb) {
+    const long column[4] = {x, 0, 1, 480};
+    if (argb) g_arc.fill(g_arc.windows(), window, column, argb);
+}
 static void edge_part(void* self, void* window, void* part, long from, long width, long left) {
     const long shown[4] = {from, 0, width, 480};   /* in the window: x, y, width, height */
     g_arc.clip(window, shown);
@@ -120,23 +135,29 @@ static void edge_paint(void* self, void* window, void* part, void*) {
     if (early) edge_part(self, window, part, EDGE_PANE - early, EDGE_WIDE, early);
     edge_part(self, window, part, EDGE_PANE + (early ? EDGE_WIDE - early : 0), early ? early : EDGE_WIDE, 0);
     g_arc.clip(window, all);
+    const int edge = cicplay_split_edge();
+    for (int i = 0; edge != CPL_EDGE_NONE && i < SEAM_SHADOW; ++i)
+        seam_column(window, EDGE_PANE - early - SEAM_SHADOW + i, kSeamShadow[i]);
+    for (int i = 0; i < SEAM_LIGHT; ++i) seam_column(window, EDGE_PANE - early + i, kSeamLight[edge][i]);
 }
-/* HmiMain's function that clips a window's painting is not exported; the text pane's painting calls it. */
-static ClipFn arc_find_clip(unsigned long paint) {
-    static const unsigned short start[5] = {0x2f86, 0x2f96, 0x2fc6, 0x2fe6, 0x4f22};
-    unsigned long at = paint + PAINT_CLIPS;   /* mov.l @(disp,pc),r1; bsrf r1 */
+/* HmiMain's functions for painting in a window are not exported; a label's painting calls these three. */
+static const struct { unsigned short at, start[5]; } kLabelCalls[] = {
+    {0x1c, {0x2f86, 0x2fc6, 0x2fe6, 0x4f22, 0xc710}}, {0x36, {0x2f86, 0x2f96, 0x2fc6, 0x2fe6, 0x4f22}},
+    {0x4c, {0x2f86, 0x2f96, 0x2fa6, 0x2fc6, 0x2fe6}}};
+static unsigned long arc_find_call(unsigned long paint, int call) {
+    unsigned long at = paint + kLabelCalls[call].at;   /* mov.l @(disp,pc),r1; bsrf r1 */
     const unsigned short* h = (const unsigned short*)at;
     if ((h[0] >> 8) != 0xd1 || h[1] != 0x0103) return 0;
     unsigned long fn = at + 6 + *(const unsigned long*)((at & ~3UL) + 4 + (h[0] & 0xff) * 4);
     if (!tui_code_ptr(fn)) return 0;
     for (int i = 0; i < 5; ++i)
-        if (((const unsigned short*)fn)[i] != start[i]) return 0;
-    return (ClipFn)fn;
+        if (((const unsigned short*)fn)[i] != kLabelCalls[call].start[i]) return 0;
+    return fn;
 }
 static void arc_paint(void* self, void* a, void* b, void* c) {
     unsigned long* w = (unsigned long*)self;
     unsigned long was[ARC_PARTS];
-    int pane = 0, hide = split_open() && g_sp.focus;
+    int pane = 0, hide = split_open() && g_sp.focus && cicplay_split_edge() != CPL_EDGE_ARC;
     while (pane < ARC_PANES - 1 && w[0] != (unsigned long)(g_arc.vt[pane] + 2)) ++pane;
     for (int i = 0; hide && i < ARC_PARTS; ++i) hide = w[kArcPart[i].at / 4] == g_arc.kind[kArcPart[i].kind];
     for (int i = 0; hide && i < ARC_PARTS; ++i) {
@@ -171,13 +192,20 @@ static void arc_lookup(void* self) {
         g_arc.paint[i] = vt[ARC_PAINT];
         g_arc.paint2[i] = vt[ARC_PAINT2];
     }
-    if (ok) ok = (g_arc.clip = arc_find_clip(g_arc.paint[0])) != 0;
+    const unsigned long* label = (const unsigned long*)dlsym(self, "_ZTV10CPeerLabel");
+    if (ok) ok = label && tui_code_ptr(label[LABEL_PAINT]);
+    if (ok) {
+        g_arc.windows = (WindowsFn)arc_find_call(label[LABEL_PAINT], 0);
+        g_arc.clip = (ClipFn)arc_find_call(label[LABEL_PAINT], 1);
+        g_arc.fill = (FillFn)arc_find_call(label[LABEL_PAINT], 2);
+        ok = g_arc.windows && g_arc.clip && g_arc.fill;
+    }
     for (int i = 0; ok && i < ARC_PANES; ++i) {
         g_arc.vt[i][ARC_PAINT] = (unsigned long)&arc_paint;
         g_arc.vt[i][ARC_PAINT2] = (unsigned long)&arc_paint2;
     }
     g_arc.on = ok;
-    clog(ok ? "split_arc.off: the pane's arc is hidden beside CarPlay" : "split_arc.off: the pane's background not as expected: the arc stays");
+    clog(ok ? "split_edge.txt: the pane's arc is hidden beside CarPlay" : "split_edge.txt: the pane's background not as expected: the arc stays");
 }
 static void split_unhook() {
     for (int i = 0; g_arc.on && i < ARC_PANES; ++i) {
@@ -193,7 +221,7 @@ static void split_lookup(void* self) {
     if (base && fs_hooked() && tui_code_ptr(base[FREEZE]) && g_fs.vt[FREEZE] == base[FREEZE]) g_sp.freeze = (FreezeFn)base[FREEZE];
     if (g_sp.freeze && split_find_bar(self)) g_sp.enabled = split_find_state(self);
     clog(g_sp.enabled ? "split.on: HmiMain's split screen found" : "split.on: HmiMain's split screen not as expected: popups only");
-    if (g_sp.enabled && file_exists(CPL_SPLIT_ARC_OFF)) arc_lookup(self);
+    if (g_sp.enabled && cicplay_split_edge() != CPL_EDGE_ARC) arc_lookup(self);
 }
 
 static int split_page_stays() { return g_sp.enabled && g_fs.on; }

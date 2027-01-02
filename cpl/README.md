@@ -160,7 +160,7 @@ it, and `switches.list` itself stays on the stick. `CPLINSTALL.TXT` lists each f
 removed as `SWITCH_REMOVED`.
 
 Most files are only ever copied: a stick without one leaves the CIC's copy as it is. `nosvs.on`, `split.on`,
-`split_arc.off` and the files named in `switches.list` (the stick names `maxfps.txt`, `autostart.off` and
+`split_edge.txt` and the files named in `switches.list` (the stick names `maxfps.txt`, `autostart.off` and
 `split_width.txt`) follow the stick both ways: one the stick does not have is removed from the CIC, but not `nosvs.on`
 on a CIC without the voice control FSC (see its row).
 
@@ -175,8 +175,8 @@ on a CIC without the voice control FSC (see its row).
 | `autostart.off` | **Auto-open** off, see [Settings](#settings-on-the-cic-settings-button). A stick without it turns Auto-open on | Auto-open on |
 | `popups.on` | [CIC messages over CarPlay](#cic-messages-over-carplay) | off |
 | `split.on` | [the split screen beside CarPlay](#the-split-screen-beside-carplay). A stick without it turns this off | off |
-| `split_arc.off` | with `split.on`, the pane without its arc. A stick without it brings the arc back | the arc is there |
-| `split_width.txt` | CarPlay's width beside the pane, 640 to 960 pixels; with `split_arc.off` a second number, 826 to 838, is the pane's first column. The stick has none | `760`, or `840 833` with `split_arc.off` |
+| `split_edge.txt` | with `split.on`, the pane's left edge beside CarPlay: `arc`, `thin`, `bmw`, `shadow` or `none`. A stick without it brings the arc back | `arc` |
+| `split_width.txt` | CarPlay's width beside the pane, 640 to 960 pixels; with an edge other than `arc` a second number, 826 to 838, is the pane's first column. The stick has none | `760`, or `840 833` with an edge other than `arc` |
 | `apnnav.on` | the experimental navigation prompts on Asian CICs, see [Troubleshooting](#troubleshooting) | off |
 | `nosvs.on` | makes the CIC act as if its voice control FSC (`00170001.swt`) were there; the `SVS` coding is still needed. The installer creates it by itself on a CIC without that file (`CPLINSTALL.TXT`: `SVS_FSC_MISSING`, then `SWITCH_AUTO nosvs.on`, or `SWITCH_KEEP nosvs.on` when an empty one is there already) | off |
 | `switches.list` | file names, one per line, that follow the stick both ways as above. Without it `maxfps.txt`, `autostart.off` and `split_width.txt` are not copied at all | (stays on the stick) |
@@ -215,12 +215,21 @@ same display, and gets the whole display back when it is closed. `CPLSET/split_w
 `760` (the default) ends where the pane's arc begins and leaves a black strip beside it, `800` or `840` go on under the
 arc. It takes effect at the next Connect.
 
-An empty file `split_arc.off` in `CPLSET/`, beside `split.on`, takes away the arc at the pane's left edge while the
-focus is in CarPlay. A black line is left between the two, as beside the Main Menu, and CarPlay goes on up to it. In the
-car an iPhone drew about 8 pixels less than it was asked for, so it is asked for 840 and the pane starts at column 833,
-5 earlier than the CIC has it. If a black strip stays, or the pane covers CarPlay's edge, put other numbers into
-`split_width.txt`, such as `840 832`; with one number the pane stays at 833. With the focus in the pane the arc is there,
-as it belongs to the pane's menu.
+A file `split_edge.txt` in `CPLSET/`, beside `split.on`, says how the pane's left edge looks while the focus is in
+CarPlay. One word in it:
+
+- `arc`: the CIC's own arc, as without the file.
+- `thin`: no arc. CarPlay goes on up to the pane, which casts a narrow shadow on it and has a thin light edge.
+- `bmw`: the same, with an edge as wide as the line under the pane's title.
+- `shadow`: the same, with the shadow alone.
+- `none`: the same, with a black line in place of both.
+
+Going from `arc` to another needs a restart of the CIC, which the installer does; the rest takes effect at the next
+Connect. With the focus in the pane the arc is always there, as it belongs to the pane's menu.
+
+In the car an iPhone drew about 8 pixels less than it was asked for, so without the arc it is asked for 840 and the pane
+starts at column 833, 5 earlier than the CIC has it. If a black strip stays, or the pane covers CarPlay's edge, put other
+numbers into `split_width.txt`, such as `840 832`; with one number the pane stays at 833.
 
 On a CIC whose software is not as expected, `split.on` shows the CIC's messages only (`popups only` in `plugin.log`). The
 split screen was tried in a car on B1107-501-1121A; HmiMain is laid out the same in B1107-501-1123C, B1107-501-1123S,
